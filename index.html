@@ -296,6 +296,7 @@ function drawPlayer(){
  else ctx.translate(-player.recoil*3,0);
  ctx.lineJoin='round';ctx.lineWidth=1.5;ctx.strokeStyle=PAL.rim;
  ctx.fillStyle='#222f5c';ctx.fillRect(-8+step*3,5,6,11);ctx.fillRect(2-step*3,5,6,11);
+  ctx.fillStyle=PAL.dark;ctx.beginPath();ctx.moveTo(-10,-17+bob*.5);ctx.lineTo(8,-17+bob*.5);ctx.lineTo(10,-10);ctx.lineTo(11,9);ctx.lineTo(8,16);ctx.lineTo(-10,16);ctx.lineTo(-12,8);ctx.lineTo(-11,-10);ctx.closePath();ctx.fill();
  ctx.fillStyle=PAL.mid;ctx.beginPath();ctx.moveTo(-10,-6);ctx.lineTo(9,-7);ctx.lineTo(10,7);ctx.lineTo(-9,8);ctx.closePath();ctx.fill();ctx.stroke();
  ctx.fillStyle='#4b639f';ctx.beginPath();ctx.moveTo(-10,-6);ctx.lineTo(8,-7);ctx.lineTo(7,-2);ctx.lineTo(-11,-2);ctx.closePath();ctx.fill();
  ctx.fillStyle=PAL.rim;ctx.fillRect(-3,-5,4,9);ctx.fillStyle=PAL.ink;ctx.fillRect(-4,-1,6,2);
@@ -315,6 +316,16 @@ function poly3(pts,fill,stroke,lw=1){
  ctx.beginPath();
  for(let i=0;i<pts.length;i++){let [sx,sy]=proj(pts[i][0],pts[i][1],pts[i][2]||0);if(i)ctx.lineTo(sx,sy);else ctx.moveTo(sx,sy)}
  ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke()}
+}
+function hullFill3(pts,fill,stroke){
+ let pr=pts.map(p=>proj(p[0],p[1],p[2]||0)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
+ const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
+ let lo=[],hi=[];
+ for(let p of pr){while(lo.length>=2&&cross(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
+ for(let i=pr.length-1;i>=0;i--){let p=pr[i];while(hi.length>=2&&cross(hi[hi.length-2],hi[hi.length-1],p)<=0)hi.pop();hi.push(p)}
+ let h=lo.slice(0,-1).concat(hi.slice(0,-1));
+ ctx.beginPath();for(let i=0;i<h.length;i++)if(i)ctx.lineTo(h[i][0],h[i][1]);else ctx.moveTo(h[i][0],h[i][1]);
+ ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke()}
 }
 function box3(cx,cy,w,d,h,top,front,side,edge){
  let x0=cx-w/2,x1=cx+w/2,y0=cy-d/2,y1=cy+d/2;
@@ -414,45 +425,54 @@ function drawBullet3D(b,enemy){
  ctx.strokeStyle=g;ctx.lineWidth=enemy?4:3;ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(sx,sy);ctx.stroke();
  ctx.fillStyle=enemy?'#9dbaff':'#ffffff';ctx.shadowBlur=12;ctx.shadowColor=enemy?'#7ea8ff':'#a8ccff';
  ctx.beginPath();ctx.arc(sx,sy,b.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
-}
-function drawPlayer3D(){
+}function drawPlayer3D(){
  let step=player.moving?Math.sin(player.walk):0,bob=player.moving?Math.abs(Math.sin(player.walk))*2.4:Math.sin(timer*2.6)*.8;
  let roll=player.roll>0,zDrop=roll?11:0,c=Math.cos(player.angle),s=Math.sin(player.angle);
  const P=(dx,dy,z)=>[player.x+dx*c-dy*s,player.y+dx*s+dy*c,(z-zDrop)*(roll?.72:1)];
  shadow3(player.x,player.y,16,7,.48);
  if(player.inv>0&&Math.floor(player.inv*15)%2)ctx.globalAlpha=.45;
- let boot={hi:'#4d5c8c',mid:'#27335c',dark:'#0e1530'};
- tube3([P(-2,-5,17,4),P(-3+step*4,-5,2,3.5)],'#4a5c8c','#131b38','#8ba4dd');
- tube3([P(-2,5,17,4),P(-3-step*4,5,2,3.5)],'#4a5c8c','#131b38','#8ba4dd');
- // плащ с объёмными складками
- poly3([P(-9,-10,11),P(-7,-9,33+bob),P(7,-8,33+bob),P(10,-11,11)],'#2c3f78','#7d99d8');
- poly3([P(-9,10,11),P(-7,9,33+bob),P(7,8,33+bob),P(10,11,11)],'#1c2a55','#6b86c6');
- poly3([P(10,-11,11),P(7,-8,33+bob),P(7,8,33+bob),P(10,11,11)],'#33498a','#9db6ee');
- poly3([P(-9,-10,11),P(-7,-9,33+bob),P(-7,9,33+bob),P(-9,10,11)],'#16224a','#5c76b0');
- poly3([P(-7,-9,33+bob),P(7,-8,33+bob),P(7,8,33+bob),P(-7,9,33+bob)],'#4a63a8','#b2c8f5');
- // лацканы, ремень, пряжка
- poly3([P(6,-6,32+bob),P(8,-2,20+bob),P(5,-3,22+bob)],'#8ca8e0','#dce8ff');
- poly3([P(6,6,32+bob),P(8,2,20+bob),P(5,3,22+bob)],'#8ca8e0','#dce8ff');
- poly3([P(-4,-9,18+bob),P(6,-9,18+bob),P(6,9,18+bob),P(-4,9,18+bob)],'#121a38','#5b72a8');
- poly3([P(4,-3,19+bob),P(6,-3,19+bob),P(6,3,19+bob),P(4,3,19+bob)],'#dbe5ff','#ffffff');
- // голова и шляпа
- sphere3(...P(0,0,40+bob),8.5,8.5,{hi:'#e6eeff',mid:'#98b0e4',dark:'#324675',edge:'#dce6ff'});
+ // сплошной силуэт без просветов: единый контур тела, головы, шляпы и рук
+ let H0=P(-11,-11,4),H1=P(-11,11,4),H2=P(11,11,4),H3=P(11,-11,4);
+ let S0=P(-8,-9,33+bob),S1=P(-8,9,33+bob),S2=P(8,9,33+bob),S3=P(8,-9,33+bob);
+ hullFill3([H0,H1,H2,H3,S0,S1,S2,S3,
+   P(-9,-9,49+bob),P(-9,9,49+bob),P(7,9,49+bob),P(7,-9,49+bob),
+   P(-9,-9,57+bob),P(-9,9,57+bob),P(7,9,57+bob),P(7,-9,57+bob),
+   P(2,12,30+bob),P(22,12,20+bob),P(24,6,20+bob)],'#1b2854','#5672b0');
+ // сапоги и плотные брюки под пальто
+ tube3([P(-2,-5,14,4.5),P(-3+step*4,-5,2,4)],'#4a5c8c','#101733','#8ba4dd');
+ tube3([P(-2,5,14,4.5),P(-3-step*4,5,2,4)],'#4a5c8c','#101733','#8ba4dd');
+ // цельный объёмный плащ: все грани используют одни и те же вершины (швов и дыр нет)
+ poly3([H0,S0,S1,H1],'#16224a','#5c76b0');
+ poly3([H1,S1,S2,H2],'#1c2a55','#6b86c6');
+ poly3([H2,S2,S3,H3],'#33498a','#9db6ee');
+ poly3([H3,S3,S0,H0],'#2c3f78','#7d99d8');
+ poly3([S0,S3,S2,S1],'#4a63a8','#b2c8f5');
+ // складки, лацканы, ремень, пряжка
+ poly3([P(8,-4,32+bob),P(11,-6,4),P(9,-2,4)],'rgba(16,24,54,.45)',null);
+ poly3([P(8,4,32+bob),P(11,6,4),P(9,2,4)],'rgba(16,24,54,.45)',null);
+ poly3([P(7,-7,32+bob),P(10,-3,20+bob),P(6,-4,22+bob)],'#8ca8e0','#dce8ff');
+ poly3([P(7,7,32+bob),P(10,3,20+bob),P(6,4,22+bob)],'#8ca8e0','#dce8ff');
+ poly3([P(-6,-10,18+bob),P(9,-10,18+bob),P(9,10,18+bob),P(-6,10,18+bob)],'#121a38','#5b72a8');
+ poly3([P(7,-3,19+bob),P(9,-3,19+bob),P(9,3,19+bob),P(7,3,19+bob)],'#dbe5ff','#ffffff');
+ // плотная шея, плечи, голова и шляпа без зазоров
+ tube3([P(0,0,31+bob,6),P(0,0,38+bob,5)],'#4a619c','#1b2852','#8ba4dd');
+ sphere3(...P(0,-8,30+bob),5,5,{hi:'#6d87c4',mid:'#33498a',dark:'#141e42'});
+ sphere3(...P(0,8,30+bob),5,5,{hi:'#6d87c4',mid:'#33498a',dark:'#141e42'});
+ sphere3(...P(0,0,41+bob),9,9,{hi:'#e6eeff',mid:'#98b0e4',dark:'#324675',edge:'#dce6ff'});
  let [hx,hy]=proj(...P(-1,0,48+bob));ctx.fillStyle='#1b2750';ctx.strokeStyle='#c8d8ff';ctx.lineWidth=1;
  ctx.beginPath();ctx.ellipse(hx,hy,13,11,0,0,Math.PI*2);ctx.fill();ctx.stroke();
- poly3([P(-6,-7,47+bob),P(-6,7,47+bob),P(-4,6,56+bob),P(-4,-6,56+bob)],'#243363','#a6bdf0');
- poly3([P(-4,-6,56+bob),P(-4,6,56+bob),P(5,6,56+bob),P(5,-6,56+bob)],'#33498a','#c8d8ff');
- let [e1x,e1y]=proj(...P(7,-3,41+bob)),[e2x,e2y]=proj(...P(7,3,41+bob));
+ poly3([P(-7,-7,47+bob),P(-7,7,47+bob),P(-4,6,56+bob),P(-4,-6,56+bob)],'#243363','#a6bdf0');
+ poly3([P(-4,-6,56+bob),P(-4,6,56+bob),P(6,6,56+bob),P(6,-6,56+bob)],'#33498a','#c8d8ff');
+ let [e1x,e1y]=proj(...P(8,-3,42+bob)),[e2x,e2y]=proj(...P(8,3,42+bob));
  ctx.fillStyle='#a8d0ff';ctx.shadowBlur=7;ctx.shadowColor='#8fc0ff';
  ctx.beginPath();ctx.arc(e1x,e1y,1.4,0,Math.PI*2);ctx.arc(e2x,e2y,1.4,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
  // рука и револьвер
- tube3([P(1,8,30+bob,3.5),P(11,9,25+bob,3),P(18,9,24+bob,2.5)],'#5b76b8','#1b2852','#a8c0ef');
+ sphere3(...P(2,8,30+bob),4.5,4.5,{hi:'#8ca8e0',mid:'#415999',dark:'#17224a'});
+ tube3([P(2,8,30+bob,4),P(11,9,25+bob,3.2),P(18,9,24+bob,2.8)],'#5b76b8','#1b2852','#a8c0ef');
  poly3([P(16,7,23+bob),P(26,7,23+bob),P(26,11,23+bob),P(16,11,23+bob)],'#9fb4dd','#eef4ff');
-   let [gx,gy]=proj(...P(20,9,21+bob));box3(gx,gy,9,5,4,'#b8c9ea','#596d9e','#2a3866','#eef4ff');
+ let [gx,gy]=proj(...P(20,9,21+bob));box3(gx,gy,9,5,4,'#b8c9ea','#596d9e','#2a3866','#eef4ff');
  if(player.recoil>.05){let [fx,fy]=proj(...P(30,9,23+bob));let g=ctx.createRadialGradient(fx,fy,1,fx,fy,12);g.addColorStop(0,'#ffffff');g.addColorStop(.4,'#9cc6ff');g.addColorStop(1,'rgba(120,180,255,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(fx,fy,12,0,Math.PI*2);ctx.fill()}
- if(roll){
-  let [rx,ry]=proj(player.x,player.y,12);ctx.strokeStyle='rgba(175,205,255,.45)';ctx.lineWidth=2;
-  ctx.beginPath();ctx.ellipse(rx,ry,22,10,player.angle,0,Math.PI*1.5);ctx.stroke();
- }
+ if(roll){let [rx,ry]=proj(player.x,player.y,12);ctx.strokeStyle='rgba(175,205,255,.45)';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(rx,ry,22,10,player.angle,0,Math.PI*1.5);ctx.stroke()}
  ctx.globalAlpha=1;
 }
 function drawEnemy3D(e){
