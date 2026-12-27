@@ -32,7 +32,42 @@ const player={x:0,y:0,r:14,hp:100,maxHp:100,speed:230,fire:0,fireRate:.19,damage
 const music=new Audio('assets/Kato-theme-Warrior.mp3');music.loop=true;music.volume=.38;let musicStarted=false;
 function playMusic(){if(musicStarted)return;musicStarted=true;music.play().catch(()=>{musicStarted=false})}
 let enemies=[],bullets=[],ebullets=[],particles=[],pickups=[],texts=[],timer=0,spawnTimer=0;
-function reset(){score=0;wave=1;kills=0;level=1;xp=0;xpNeed=10;player.x=W/2;player.y=H/2;player.hp=player.maxHp=100;player.speed=230;player.fireRate=.19;player.damage=20;player.spread=0;player.mult=1;player.pierce=0;player.inv=0;player.roll=0;player.rollCd=0;enemies=[];bullets=[];ebullets=[];particles=[];pickups=[];texts=[];timer=0;spawnTimer=.8;shake=0;flash=0}
+
+const ROOM_TEMPLATE={name:'empty',blocks:[]};
+const roomTemplates=[
+ {name:'pillars',blocks:[{x:.25,y:.25,w:74,h:74},{x:.75,y:.25,w:74,h:74},{x:.25,y:.75,w:74,h:74},{x:.75,y:.75,w:74,h:74}]},
+ {name:'cross',blocks:[{x:.5,y:.5,w:84,h:84},{x:.5,y:.27,w:46,h:46},{x:.5,y:.73,w:46,h:46},{x:.27,y:.5,w:46,h:46},{x:.73,y:.5,w:46,h:46}]},
+ {name:'alcoves',blocks:[{x:.18,y:.5,w:110,h:38},{x:.82,y:.5,w:110,h:38},{x:.5,y:.18,w:38,h:110},{x:.5,y:.82,w:38,h:110}]},
+ {name:'diagonal',blocks:[{x:.32,y:.32,w:70,h:70},{x:.68,y:.68,w:70,h:70}]},
+ {name:'barricade',blocks:[{x:.36,y:.5,w:150,h:24},{x:.64,y:.5,w:150,h:24}]}
+];
+let rooms=new Map(),roomGrid={x:0,y:0},transitionCd=0;
+const roomKey=(x,y)=>x+','+y;
+function makeRoom(x,y,start=false){
+ let template=start?ROOM_TEMPLATE:roomTemplates[Math.floor(Math.random()*roomTemplates.length)];
+ let room={x,y,template,visited:start,cleared:start,doors:{left:false,right:false,up:false,down:false}};
+ rooms.set(roomKey(x,y),room);return room;
+}
+function ensureRoomDoors(room){
+ room.doors.left=rooms.has(roomKey(room.x-1,room.y))||Math.random()<.42;
+ room.doors.right=rooms.has(roomKey(room.x+1,room.y))||Math.random()<.42;
+ room.doors.up=rooms.has(roomKey(room.x,room.y-1))||Math.random()<.42;
+ room.doors.down=rooms.has(roomKey(room.x,room.y+1))||Math.random()<.42;
+}
+function currentRoom(){return rooms.get(roomKey(roomGrid.x,roomGrid.y))}
+function enterRoom(dx,dy){
+ let nextX=roomGrid.x+dx,nextY=roomGrid.y+dy;
+ let room=rooms.get(roomKey(nextX,nextY));
+ if(!room)room=makeRoom(nextX,nextY,false);
+ roomGrid.x=nextX;roomGrid.y=nextY;ensureRoomDoors(room);syncAdjacentDoors(room);
+ let opposite={x:dx===-1?W-54:dx===1?54:W/2,y:dy===-1?H-54:dy===1?54:H/2};
+ player.x=opposite.x;player.y=opposite.y;
+ enemies=[];bullets=[];ebullets=[];pickups=[];
+ if(!room.visited){room.visited=true;room.cleared=false;spawnTimer=.6}else if(!room.cleared){spawnTimer=.8}
+ transitionCd=.8;
+}
+function syncAdjacentDoors(room){for(let [dx,dy,side,other] of [[-1,0,'left','right'],[1,0,'right','left'],[0,-1,'up','down'],[0,1,'down','up']]){let n=rooms.get(roomKey(room.x+dx,room.y+dy));if(n){room.doors[side]=true;n.doors[other]=true}}}
+function reset(){score=0;wave=1;kills=0;level=1;xp=0;xpNeed=10;player.x=W/2;player.y=H/2;player.hp=player.maxHp=100;player.speed=230;player.fireRate=.19;player.damage=20;player.spread=0;player.mult=1;player.pierce=0;player.inv=0;player.roll=0;player.rollCd=0;enemies=[];bullets=[];ebullets=[];particles=[];pickups=[];texts=[];timer=0;spawnTimer=.8;shake=0;flash=0;rooms=new Map();roomGrid={x:0,y:0};transitionCd=0;let start=makeRoom(0,0,true);ensureRoomDoors(start);syncAdjacentDoors(start)}
 function start(){reset();state='play';playMusic()}
 function togglePause(){if(state==='play'){paused=!paused}else if(state==='paused'){paused=false;state='play'}}
 const upgrades=[
@@ -61,6 +96,8 @@ function update(dt){
  let dx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+touch.moveX,dy=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0)+touch.moveY;let l=Math.hypot(dx,dy)||1;
  if((keys.ShiftLeft||keys.ShiftRight||keys.KeyC)&&player.rollCd<=0&&player.roll<=0){let lx=dx/l,ly=dy/l;if(dx===0&&dy===0){lx=Math.cos(player.angle);ly=Math.sin(player.angle)}player.roll=.38;player.rollCd=.8;player.rollDx=lx;player.rollDy=ly;player.inv=.38;burst(player.x,player.y,10,'#b7caff',130)}
  if(player.roll>0){player.roll-=dt;player.x=clamp(player.x+player.rollDx*520*dt,24,W-24);player.y=clamp(player.y+player.rollDy*520*dt,24,H-24);player.inv=Math.max(player.inv,.38);if(Math.random()<.5)particles.push({x:player.x-rand(4,10),y:player.y+rand(-8,8),vx:-player.rollDx*80,vy:-player.rollDy*80,life:.25,max:.25,color:'#9db7ef',size:3})}else{player.x=clamp(player.x+dx/l*player.speed*dt,24,W-24);player.y=clamp(player.y+dy/l*player.speed*dt,24,H-24)}
+ let room=currentRoom();for(let b of room.template.blocks){let bx=b.x*W,by=b.y*H,bw=b.w,bh=b.h,left=bx-bw/2,right=bx+bw/2,top=by-bh/2,bottom=by+bh/2;if(player.x+player.r>left&&player.x-player.r<right&&player.y+player.r>top&&player.y-player.r<bottom){let dl=player.x+player.r-left,dr=right-(player.x-player.r),dtp=player.y+player.r-top,db=bottom-(player.y-player.r),min=Math.min(dl,dr,dtp,db);if(min===dl)player.x=left-player.r;else if(min===dr)player.x=right+player.r;else if(min===dtp)player.y=top-player.r;else player.y=bottom+player.r}}
+ transitionCd=Math.max(0,transitionCd-dt);if(transitionCd<=0){let cr=currentRoom();if(player.x<18&&cr.doors.left)enterRoom(-1,0);else if(player.x>W-18&&cr.doors.right)enterRoom(1,0);else if(player.y<18&&cr.doors.up)enterRoom(0,-1);else if(player.y>H-18&&cr.doors.down)enterRoom(0,1)}
  if(isTouch&&touch.aimId!==null&&Math.hypot(touch.aimX,touch.aimY)>.12){player.angle=Math.atan2(touch.aimY,touch.aimX)}else{player.angle=Math.atan2(mouse.y-player.y,mouse.x-player.x)}player.fire-=dt;if((mouse.down&&!isTouch)||keys.Space||(isTouch&&touch.aimId!==null)){ if(player.fire<=0){player.fire=player.fireRate;for(let i=0;i<player.mult;i++){let off=(i-(player.mult-1)/2)*(.12+player.spread);let a=player.angle+off;bullets.push({x:player.x+Math.cos(a)*20,y:player.y+Math.sin(a)*20,vx:Math.cos(a)*620,vy:Math.sin(a)*620,r:4,life:1.4,pierce:player.pierce,hit:new Set()});}burst(player.x+Math.cos(player.angle)*18,player.y+Math.sin(player.angle)*18,3,'#e9f0ff',70)}}
  spawnTimer-=dt;if(spawnTimer<=0&&enemies.length<18+wave*2){spawnEnemy();spawnTimer=rand(.32,1.05)*Math.max(.35,1-wave*.025)}
  for(let i=bullets.length-1;i>=0;i--){let b=bullets[i];b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;if(b.x<-30||b.x>W+30||b.y<-30||b.y>H+30||b.life<=0)bullets.splice(i,1)}
