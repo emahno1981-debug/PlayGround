@@ -143,7 +143,7 @@ function generateLevel(n){
  for(let c of cells.values()){
   let isStart=c.x===0&&c.y===0,isBoss=c===bossCell;
   let template=isStart?ROOM_TEMPLATE:isBoss?BOSS_TEMPLATE:roomTemplates[Math.floor(Math.random()*roomTemplates.length)];
-  let room={x:c.x,y:c.y,template,visited:isStart,cleared:isStart,boss:isBoss,bossSpawned:false,bossDefeated:false,portal:false,portalT:0,spawnTotal:0,spawnRemaining:0,spawned:0,dist:c.dist,
+  let room={x:c.x,y:c.y,template,visited:isStart,cleared:isStart,boss:isBoss,reward:false,rewardTaken:false,rewardSpawned:false,bossSpawned:false,bossDefeated:false,portal:false,portalT:0,spawnTotal:0,spawnRemaining:0,spawned:0,dist:c.dist,
    doors:{left:cells.has(roomKey(c.x-1,c.y)),right:cells.has(roomKey(c.x+1,c.y)),up:cells.has(roomKey(c.x,c.y-1)),down:cells.has(roomKey(c.x,c.y+1))}};
   rooms.set(roomKey(c.x,c.y),room);levelRooms.push(room);
  }
