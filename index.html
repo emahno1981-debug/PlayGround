@@ -87,7 +87,7 @@ canvas.addEventListener('pointerdown',e=>{mouse.x=e.clientX;mouse.y=e.clientY;pl
  if(isTouch){let rb=rollButton();if(Math.hypot(e.clientX-rb.x,e.clientY-rb.y)<rb.r+12){keys.ShiftLeft=true;setTimeout(()=>keys.ShiftLeft=false,80);return}
   if(e.clientX<W*.5&&touch.moveId===null){touch.moveId=e.pointerId;touch.moveOrigin={x:e.clientX,y:e.clientY};touch.moveX=0;touch.moveY=0}else if(touch.aimId===null){touch.aimId=e.pointerId;touch.aimOrigin={x:e.clientX,y:e.clientY};touch.aimX=0;touch.aimY=0}}});
 addEventListener('pointerup',e=>{mouse.down=false;if(e.pointerId===touch.moveId){touch.moveId=null;touch.moveX=0;touch.moveY=0}if(e.pointerId===touch.aimId){touch.aimId=null;touch.aimX=0;touch.aimY=0}});
-let state='menu',paused=false,mapOpen=false,score=0,wave=1,kills=0,level=1,rank=1,xp=0,xpNeed=10,shake=0,flash=0,bossIntro=0,floorBanner=0,activeBoss=null;
+let state='menu',paused=false,mapOpen=false,score=0,wave=1,kills=0,level=1,rank=1,shake=0,flash=0,bossIntro=0,floorBanner=0,activeBoss=null;
 const player={x:0,y:0,r:14,hp:100,maxHp:100,speed:175,vx:0,vy:0,fire:0,fireRate:.19,damage:20,spread:0,mult:1,pierce:0,inv:0,angle:0,roll:0,rollCd:0,rollProgress:0,rollDx:0,rollDy:0,walk:0,recoil:0,cylinder:0,stepTimer:0,moving:false};
 const music=new Audio('assets/Kato-theme-Warrior.mp3');music.loop=true;music.volume=.38;let musicStarted=false;
 function playMusic(){if(musicStarted)return;musicStarted=true;music.play().catch(()=>{musicStarted=false})}
@@ -140,10 +140,21 @@ function generateLevel(n){
   let deg=0;for(let d of CARDINALS)if(cells.has(roomKey(c.x+d[0],c.y+d[1])))deg++;
   if(deg<bestDeg){bestDeg=deg;bossCell=c}
  }
+ let rewardCell=null,rewardDistance=-1;
  for(let c of cells.values()){
-  let isStart=c.x===0&&c.y===0,isBoss=c===bossCell;
-  let template=isStart?ROOM_TEMPLATE:isBoss?BOSS_TEMPLATE:roomTemplates[Math.floor(Math.random()*roomTemplates.length)];
-  let room={x:c.x,y:c.y,template,visited:isStart,cleared:isStart,boss:isBoss,reward:false,rewardTaken:false,rewardSpawned:false,bossSpawned:false,bossDefeated:false,portal:false,portalT:0,spawnTotal:0,spawnRemaining:0,spawned:0,dist:c.dist,
+  if((c.x===0&&c.y===0)||c===bossCell||c.dist<=1)continue;
+  if(c.dist>rewardDistance){rewardDistance=c.dist;rewardCell=c}
+ }
+ if(!rewardCell){
+  for(let c of cells.values()){
+   if((c.x===0&&c.y===0)||c===bossCell)continue;
+   if(!rewardCell||c.dist>rewardDistance){rewardDistance=c.dist;rewardCell=c}
+  }
+ }
+ for(let c of cells.values()){
+  let isStart=c.x===0&&c.y===0,isBoss=c===bossCell,isReward=c===rewardCell;
+  let template=isStart?ROOM_TEMPLATE:isBoss?BOSS_TEMPLATE:isReward?ROOM_TEMPLATE:roomTemplates[Math.floor(Math.random()*roomTemplates.length)];
+  let room={x:c.x,y:c.y,template,visited:isStart,cleared:isStart||isReward,boss:isBoss,reward:isReward,rewardTaken:false,rewardSpawned:false,bossSpawned:false,bossDefeated:false,portal:false,portalT:0,spawnTotal:0,spawnRemaining:0,spawned:0,dist:c.dist,
    doors:{left:cells.has(roomKey(c.x-1,c.y)),right:cells.has(roomKey(c.x+1,c.y)),up:cells.has(roomKey(c.x,c.y-1)),down:cells.has(roomKey(c.x,c.y+1))}};
   rooms.set(roomKey(c.x,c.y),room);levelRooms.push(room);
  }
@@ -174,16 +185,18 @@ function enterRoom(dx,dy){
  player.x=entry.x;player.y=entry.y;player.vx=0;player.vy=0;player.roll=0;
  enemies=[];bullets=[];ebullets=[];pickups=[];
  if(!room.visited){
-  room.visited=true;room.cleared=false;
-  if(room.boss){room.spawnTotal=0;room.spawnRemaining=0;room.spawned=0}
-  else{room.spawnTotal=4+Math.min(8,level+Math.floor(rank/2));room.spawnRemaining=room.spawnTotal;room.spawned=0}
+  room.visited=true;
+  if(room.reward){room.cleared=true;room.spawnTotal=0;room.spawnRemaining=0;room.spawned=0}
+  else if(room.boss){room.cleared=false;room.spawnTotal=0;room.spawnRemaining=0;room.spawned=0}
+  else{room.cleared=false;room.spawnTotal=4+Math.min(8,level+Math.floor(rank/2));room.spawnRemaining=room.spawnTotal;room.spawned=0}
  }
+ if(room.reward&&!room.rewardTaken&&!room.rewardSpawned){room.rewardSpawned=true;levelUp()}
  if(room.boss&&!room.bossDefeated)spawnBoss(room);
  spawnTimer=room.cleared?10:.55;transitionCd=.8;
  burst(player.x,player.y,12,'#b7caff',130);
 }
 function reset(){
- score=0;wave=1;kills=0;level=1;rank=1;xp=0;xpNeed=10;paused=false;mapOpen=false;floorBanner=2.6;
+ score=0;wave=1;kills=0;level=1;rank=1;paused=false;mapOpen=false;floorBanner=2.6;
  player.x=W/2;player.y=H/2;player.hp=player.maxHp=100;player.speed=175;player.vx=player.vy=0;player.rollProgress=0;player.cylinder=0;player.stepTimer=0;player.fireRate=.19;player.damage=20;player.spread=0;player.mult=1;player.pierce=0;player.inv=0;player.roll=0;player.rollCd=0;
  timer=0;shake=0;flash=0;generateLevel(1);
 }
@@ -206,7 +219,7 @@ const upgrades=[
  {name:'SECOND WOUND',desc:'Recover 40 health',color:'#b8c8ff',fn(){player.hp=Math.min(player.maxHp,player.hp+40)}}
 ];
 let choices=[];function levelUp(){state='upgrade';choices=[];let pool=[...upgrades];for(let i=0;i<3;i++){let n=Math.floor(Math.random()*pool.length);choices.push(pool[n]);pool.splice(n,1)}}
-function chooseUpgrade(i){if(i<0||i>2)return;choices[i].fn();rank++;xp-=xpNeed;xpNeed=10+rank*6;state='play'}
+function chooseUpgrade(i){if(i<0||i>2)return;choices[i].fn();rank++;state='play';let room=currentRoom();if(room&&room.reward)room.rewardTaken=true}
 function spawnEnemy(){
  let room=currentRoom();if(room.cleared||room.spawnRemaining<=0)return false;
  let x=0,y=0,valid=false;
@@ -253,10 +266,9 @@ function onBossDefeated(e,room){
  room.bossDefeated=true;room.cleared=true;room.portal=true;room.portalT=0;bossIntro=0;floorBanner=0;
  activeBoss=null;enemies.length=0;ebullets.length=0;
  burst(e.x,e.y,56,'#ffe2a8',330);burst(e.x,e.y,34,e.color||'#d9c4ff',260);
- shake=23;flash=.62;score+=180*level+120;xp+=12+level*2;player.hp=Math.min(player.maxHp,player.hp+20);player.inv=Math.max(player.inv,1.1);
+ shake=23;flash=.62;score+=180*level+120;player.hp=Math.min(player.maxHp,player.hp+20);player.inv=Math.max(player.inv,1.1);
  texts.push({x:W/2,y:H*.3,text:'BOSS SLAIN',life:2.5,color:'#ffe7b0',big:true});
  texts.push({x:W/2,y:H*.3+46,text:'THE RIFT OPENS',life:2.5,color:'#eef4ff'});
- if(xp>=xpNeed)levelUp();
 }
 function burst(x,y,n,color='#aebfff',speed=180){for(let i=0;i<n;i++){let a=rand(0,Math.PI*2),s=rand(speed*.25,speed);particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.25,.7),max:.7,color,size:rand(1,3)})}}
 function hitPlayer(d){if(player.inv>0)return;player.inv=.55;player.hp-=d;shake=12;flash=.35;burst(player.x,player.y,12,'#8db2ff',140);if(player.hp<=0){state='gameover';burst(player.x,player.y,35,'#ecf3ff',260)}}
@@ -350,7 +362,7 @@ function update(dt){
  for(let bi=bullets.length-1;bi>=0;bi--){let b=bullets[bi];if(!b)continue;for(let ei=enemies.length-1;ei>=0;ei--){let e=enemies[ei];if(!e||b.hit.has(ei))continue;if(Math.hypot(b.x-e.x,b.y-e.y)<b.r+e.r){b.hit.add(ei);e.hp-=player.damage;e.hit=1;burst(b.x,b.y,5,'#b8caff',110);
    if(e.hp<=0){
     if(e.type==='boss'){onBossDefeated(e,room);bullets.splice(bi,1);break}
-    burst(e.x,e.y,e.type==='brute'?24:13,e.type==='brute'?'#f1efff':'#91aaff',240);score+=e.type==='brute'?30:e.type==='eye'?20:10;kills++;xp+=e.type==='brute'?4:2;if(Math.random()<.18)pickups.push({x:e.x,y:e.y,r:7,life:12});enemies.splice(ei,1);if(xp>=xpNeed)levelUp()
+    burst(e.x,e.y,e.type==='brute'?24:13,e.type==='brute'?'#f1efff':'#91aaff',240);score+=e.type==='brute'?30:e.type==='eye'?20:10;kills++;if(Math.random()<.18)pickups.push({x:e.x,y:e.y,r:7,life:12});enemies.splice(ei,1)
    }
    if(b.pierce<=0){bullets.splice(bi,1);break}else b.pierce--;break}}}
  for(let i=pickups.length-1;i>=0;i--){let p=pickups[i];p.life-=dt;if(Math.hypot(p.x-player.x,p.y-player.y)<p.r+player.r){player.hp=Math.min(player.maxHp,player.hp+18);pickups.splice(i,1)}else if(p.life<=0)pickups.splice(i,1)}
@@ -1453,6 +1465,7 @@ function drawLevelGrid(rect,full){
   let x=lay.cx(r),y=lay.cy(r),isCur=r===cur,unlocked=r.visited;
   let fill='rgba(10,18,52,.72)',stroke='rgba(102,124,180,.42)',lw=1;
   if(r.boss){fill=unlocked?'rgba(82,30,54,.94)':'rgba(48,22,48,.58)';stroke=unlocked?'#ff9a7c':'rgba(190,105,105,.55)';lw=full?2:1.3}
+  else if(r.reward){fill=unlocked?'rgba(92,70,20,.95)':'rgba(58,48,24,.72)';stroke=unlocked?'#ffd36a':'rgba(215,180,88,.55)';lw=full?2:1.3}
   else if(unlocked&&r.cleared){fill='rgba(32,52,102,.95)';stroke='#8fa9e8'}
   else if(unlocked){fill='rgba(40,64,130,.95)';stroke='#b9cbff'}
   ctx.fillStyle=fill;ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.beginPath();ctx.roundRect(x-s/2,y-s/2,s,s,full?5:2);ctx.fill();ctx.stroke();
@@ -1461,6 +1474,8 @@ function drawLevelGrid(rect,full){
    if(r.bossDefeated){
     ctx.strokeStyle='#ffe2a0';ctx.lineWidth=full?2:1.4;ctx.beginPath();ctx.arc(x,y,s*(full?.25:.28),0,Math.PI*2);ctx.stroke();ctx.beginPath();ctx.arc(x,y,s*(full?.1:.12),0,Math.PI*2);ctx.stroke();
    }else drawSkullIcon(x,y,s*(full?.3:.31),unlocked?'#ffd7c4':'rgba(225,150,150,.62)');
+  }else if(r.reward){
+   let q=Math.max(2,s*(full?.18:.16));ctx.fillStyle='#ffd36a';ctx.beginPath();ctx.moveTo(x,y-q);ctx.lineTo(x+q,y);ctx.lineTo(x,y+q*.45);ctx.lineTo(x-q,y);ctx.closePath();ctx.fill();ctx.strokeStyle='#fff1b0';ctx.lineWidth=1;ctx.stroke();
   }else if(r.x===0&&r.y===0){
    let q=Math.max(1.8,s*(full?.15:.14));ctx.fillStyle='#eef4ff';ctx.beginPath();ctx.moveTo(x,y-q);ctx.lineTo(x+q,y);ctx.lineTo(x,y+q);ctx.lineTo(x-q,y);ctx.closePath();ctx.fill();
   }else if(unlocked&&r.cleared&&full){
@@ -1481,7 +1496,7 @@ function drawMiniMap(){
  ctx.restore();
 }
 function drawMapLegend(cx,y,compact){
- const items=[{k:'you',label:'ВЫ'},{k:'start',label:'СТАРТ'},{k:'clear',label:'ЗАЧИЩЕНО'},{k:'boss',label:'БОСС'},{k:'rift',label:'РАЗЛОМ'}];
+ const items=[{k:'you',label:'ВЫ'},{k:'start',label:'СТАРТ'},{k:'reward',label:'СОКРОВИЩНИЦА'},{k:'boss',label:'БОСС'},{k:'rift',label:'РАЗЛОМ'}];
  ctx.save();ctx.font='700 '+(compact?8:10)+'px monospace';ctx.textAlign='left';ctx.textBaseline='middle';
  const iconW=compact?10:13,gap=compact?4:6,itemGap=compact?9:14;
  let widths=items.map(it=>iconW+gap+ctx.measureText(it.label).width),total=widths.reduce((a,b)=>a+b,0)+itemGap*(items.length-1),x=cx-total/2;
@@ -1533,7 +1548,7 @@ function drawHud(){
   ctx.fillStyle='rgba(5,9,31,.8)';ctx.strokeStyle='rgba(174,194,255,.5)';ctx.lineWidth=1;ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
   ctx.textAlign='left';ctx.fillStyle='#edf3ff';ctx.font='700 10px monospace';ctx.fillText('LEVEL '+String(level).padStart(2,'0'),x+10,y+18);
   ctx.fillStyle='#b8c9ff';ctx.font='700 9px monospace';ctx.fillText('RITE '+String(wave).padStart(2,'0')+' · SOUL '+String(score).padStart(5,'0'),x+10,y+33);
-  ctx.fillStyle='#9ab2ee';ctx.fillRect(x+10,y+42,w-20,6);ctx.fillStyle='#eff4ff';ctx.fillRect(x+10,y+42,(w-20)*clamp(xp/xpNeed,0,1),6);
+  ctx.fillStyle='#9ab2ee';ctx.fillRect(x+10,y+42,w-20,2);
   let rx=W-w-8;
   ctx.fillStyle='rgba(5,9,31,.8)';ctx.strokeStyle='rgba(174,194,255,.5)';ctx.fillRect(rx,y,w,h);ctx.strokeRect(rx,y,w,h);
   ctx.fillStyle='#edf3ff';ctx.font='700 9px monospace';ctx.fillText('VITALITY '+Math.max(0,Math.ceil(player.hp)),rx+10,y+18);
@@ -1543,7 +1558,7 @@ function drawHud(){
   ctx.fillStyle='rgba(5,9,31,.78)';ctx.strokeStyle='rgba(174,194,255,.5)';ctx.lineWidth=1;ctx.fillRect(x,y,w,h);ctx.strokeRect(x,y,w,h);
   ctx.textAlign='left';ctx.fillStyle='#edf3ff';ctx.font='700 12px monospace';ctx.fillText('LEVEL '+String(level).padStart(2,'0')+'  ·  RITE '+String(wave).padStart(2,'0'),x+14,y+25);
   ctx.fillStyle='#b8c9ff';ctx.fillText('SOUL '+String(score).padStart(5,'0'),x+14,y+43);
-  ctx.fillStyle='#9ab2ee';ctx.fillRect(x+14,y+52,w-28,7);ctx.fillStyle='#eff4ff';ctx.fillRect(x+14,y+52,(w-28)*clamp(xp/xpNeed,0,1),7);
+  ctx.fillStyle='#9ab2ee';ctx.fillRect(x+14,y+52,w-28,3);
   let rx=W-228;
   ctx.fillStyle='rgba(5,9,31,.78)';ctx.strokeStyle='rgba(174,194,255,.5)';ctx.fillRect(rx,y,210,h);ctx.strokeRect(rx,y,210,h);
   ctx.fillStyle='#edf3ff';ctx.font='700 12px monospace';ctx.fillText('VITALITY',rx+14,y+25);
