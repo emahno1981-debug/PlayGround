@@ -96,11 +96,18 @@ function toggleMap(){if(state!=='play'&&state!=='paused')return;if(mapOpen){mapO
 const ROOM_TEMPLATE={name:'empty',blocks:[]};
 const BOSS_TEMPLATE={name:'throne',blocks:[{x:.17,y:.2,w:66,h:66},{x:.83,y:.2,w:66,h:66},{x:.17,y:.8,w:66,h:66},{x:.83,y:.8,w:66,h:66}]};
 const roomTemplates=[
- {name:'pillars',blocks:[{x:.25,y:.25,w:74,h:74},{x:.75,y:.25,w:74,h:74},{x:.25,y:.75,w:74,h:74},{x:.75,y:.75,w:74,h:74}]},
- {name:'cross',blocks:[{x:.5,y:.5,w:84,h:84},{x:.5,y:.27,w:46,h:46},{x:.5,y:.73,w:46,h:46},{x:.27,y:.5,w:46,h:46},{x:.73,y:.5,w:46,h:46}]},
- {name:'alcoves',blocks:[{x:.18,y:.5,w:110,h:38},{x:.82,y:.5,w:110,h:38},{x:.5,y:.18,w:38,h:110},{x:.5,y:.82,w:38,h:110}]},
- {name:'diagonal',blocks:[{x:.32,y:.32,w:70,h:70},{x:.68,y:.68,w:70,h:70}]},
- {name:'barricade',blocks:[{x:.36,y:.5,w:150,h:24},{x:.64,y:.5,w:150,h:24}]}
+ {name:'village_cross',blocks:[{x:.5,y:.5,w:84,h:84},{x:.5,y:.27,w:46,h:46},{x:.5,y:.73,w:46,h:46},{x:.27,y:.5,w:46,h:46},{x:.73,y:.5,w:46,h:46}]},
+ {name:'tree_circle',blocks:[{x:.23,y:.23,w:68,h:68},{x:.77,y:.23,w:68,h:68},{x:.23,y:.77,w:68,h:68},{x:.77,y:.77,w:68,h:68},{x:.5,y:.5,w:52,h:52}]},
+ {name:'farm_fence',blocks:[{x:.28,y:.34,w:178,h:22},{x:.72,y:.66,w:178,h:22},{x:.28,y:.66,w:22,h:102},{x:.72,y:.34,w:22,h:102}]},
+ {name:'woodpile',blocks:[{x:.18,y:.5,w:82,h:38},{x:.82,y:.5,w:82,h:38},{x:.5,y:.18,w:38,h:82},{x:.5,y:.82,w:38,h:82}]},
+ {name:'orchard',blocks:[{x:.23,y:.28,w:72,h:72},{x:.77,y:.28,w:72,h:72},{x:.23,y:.72,w:72,h:72},{x:.77,y:.72,w:72,h:72}]},
+ {name:'log_barricades',blocks:[{x:.34,y:.38,w:154,h:28},{x:.66,y:.62,w:154,h:28}]},
+ {name:'shed_ruins',blocks:[{x:.22,y:.22,w:118,h:42},{x:.78,y:.22,w:118,h:42},{x:.22,y:.78,w:118,h:42},{x:.78,y:.78,w:118,h:42}]},
+ {name:'pasture_gate',blocks:[{x:.5,y:.22,w:210,h:24},{x:.5,y:.78,w:210,h:24},{x:.24,y:.5,w:24,h:92},{x:.76,y:.5,w:24,h:92}]},
+ {name:'well_and_logs',blocks:[{x:.5,y:.5,w:70,h:70},{x:.26,y:.24,w:118,h:26},{x:.74,y:.76,w:118,h:26}]},
+ {name:'hay_maze',blocks:[{x:.32,y:.22,w:26,h:118},{x:.68,y:.22,w:26,h:118},{x:.32,y:.78,w:26,h:118},{x:.68,y:.78,w:26,h:118},{x:.5,y:.5,w:118,h:26}]},
+ {name:'split_village',blocks:[{x:.38,y:.38,w:128,h:44},{x:.62,y:.62,w:128,h:44},{x:.38,y:.62,w:44,h:128},{x:.62,y:.38,w:44,h:128}]},
+ {name:'corner_huts',blocks:[{x:.18,y:.18,w:104,h:104},{x:.82,y:.82,w:104,h:104},{x:.18,y:.82,w:58,h:58},{x:.82,y:.18,w:58,h:58}]}
 ];
 const BOSS_ARCHS=[
  {arch:0,name:'THE ASHEN WARDEN',title:'PENITENT OF THE FORGE',color:'#f0b24c',r:44},
@@ -410,17 +417,25 @@ function drawVillageDecorations3D(room){
 function drawRoomStructure(){
  let room=currentRoom();if(!room)return;
  let gap=DOOR_GAP,open={left:room.cleared&&room.doors.left,right:room.cleared&&room.doors.right,up:room.cleared&&room.doors.up,down:room.cleared&&room.doors.down};
- ctx.save();ctx.lineWidth=2;ctx.fillStyle=PAL.ink;ctx.strokeStyle='#7f96d2';
- function hwall(y,hasDoor){let t=WALL,cx=W/2;if(hasDoor){ctx.fillRect(0,y,cx-gap,t);ctx.strokeRect(0,y,cx-gap,t);ctx.fillRect(cx+gap,y,W-cx-gap,t);ctx.strokeRect(cx+gap,y,W-cx-gap,t);ctx.fillStyle='rgba(137,173,255,.62)';ctx.fillRect(cx-gap+4,y+t/2-1,gap*2-8,2);ctx.fillStyle=PAL.ink}else{ctx.fillRect(0,y,W,t);ctx.strokeRect(0,y,W,t)}}
- function vwall(x,hasDoor){let t=WALL,cy=H/2;if(hasDoor){ctx.fillRect(x,0,t,cy-gap);ctx.strokeRect(x,0,t,cy-gap);ctx.fillRect(x,cy+gap,t,H-cy-gap);ctx.strokeRect(x,cy+gap,t,H-cy-gap);ctx.fillStyle='rgba(137,173,255,.62)';ctx.fillRect(x+t/2-1,cy-gap+4,2,gap*2-8);ctx.fillStyle=PAL.ink}else{ctx.fillRect(x,0,t,H);ctx.strokeRect(x,0,t,H)}}
+ ctx.save();ctx.lineWidth=2;
+ function logSegment(x,y,w,h,vertical=false){
+  ctx.fillStyle='#5b3d27';ctx.fillRect(x,y,w,h);ctx.strokeStyle='#302218';ctx.strokeRect(x,y,w,h);
+  ctx.fillStyle='#8c6945';ctx.fillRect(x+(vertical?3:0),y+(vertical?0:3),vertical?Math.max(2,w-6):w,vertical?h:Math.max(2,h-6));
+  ctx.strokeStyle='#b88a55';ctx.lineWidth=1;
+  if(vertical){for(let yy=y+14;yy<y+h;yy+=18){ctx.beginPath();ctx.moveTo(x+3,yy);ctx.lineTo(x+w-3,yy);ctx.stroke()}}
+  else{for(let xx=x+14;xx<x+w;xx+=18){ctx.beginPath();ctx.moveTo(xx,y+3);ctx.lineTo(xx,y+h-3);ctx.stroke()}}
+  ctx.lineWidth=2;
+ }
+ function hwall(y,hasDoor){let t=WALL,cx=W/2;if(hasDoor){logSegment(0,y,cx-gap,t);logSegment(cx+gap,y,W-cx-gap,t);ctx.fillStyle='#b9854c';ctx.fillRect(cx-gap+3,y+t/2-2,gap*2-6,4)}else logSegment(0,y,W,t)}
+ function vwall(x,hasDoor){let t=WALL,cy=H/2;if(hasDoor){logSegment(x,0,t,cy-gap,true);logSegment(x,cy+gap,t,H-cy-gap,true);ctx.fillStyle='#b9854c';ctx.fillRect(x+t/2-2,cy-gap+3,4,gap*2-6)}else logSegment(x,0,t,H,true)}
  hwall(0,open.up);hwall(H-WALL,open.down);vwall(0,open.left);vwall(W-WALL,open.right);
  for(let b of room.template.blocks){
   let x=b.x*W,y=b.y*H,w=b.w,h=b.h,L=x-w/2,T=y-h/2;
-  ctx.fillStyle=PAL.ink;ctx.fillRect(L-3,T-3,w+6,h+6);
-  ctx.fillStyle=PAL.dark;ctx.strokeStyle=PAL.light;ctx.fillRect(L,T,w,h);ctx.strokeRect(L,T,w,h);
-  ctx.strokeStyle='rgba(160,188,255,.22)';ctx.beginPath();ctx.moveTo(L+6,T+6);ctx.lineTo(L+w-6,T+h-6);ctx.moveTo(L+w-6,T+6);ctx.lineTo(L+6,T+h-6);ctx.stroke();
-  ctx.fillStyle='rgba(211,224,255,.12)';ctx.fillRect(L+5,T+5,Math.max(0,w-10),4);
-  ctx.fillStyle=PAL.mid;ctx.fillRect(L+5,T+h-8,Math.max(0,w-10),3);
+  ctx.fillStyle='rgba(48,32,21,.46)';ctx.beginPath();ctx.ellipse(x,y+h*.52,w*.58,h*.32,0,0,TAU);ctx.fill();
+  ctx.fillStyle='#715139';ctx.fillRect(L,T,w,h);ctx.strokeStyle='#3a2920';ctx.lineWidth=3;ctx.strokeRect(L,T,w,h);
+  ctx.fillStyle='#a27b50';ctx.fillRect(L+4,T+4,w-8,Math.min(12,h-8));
+  ctx.strokeStyle='#5b4029';ctx.lineWidth=2;
+  for(let xx=L+15;xx<L+w-4;xx+=16){ctx.beginPath();ctx.moveTo(xx,T+2);ctx.lineTo(xx,T+h-2);ctx.stroke()}
  }
  drawVillageDecorations2D(room);
 ctx.restore();
@@ -772,7 +787,7 @@ function shadow3(x,y,rx,ry,a=.42){ctx.save();ctx.fillStyle='rgba(2,4,14,'+a+')';
 function drawFloor3D(){
  let g=ctx.createRadialGradient(W/2,H/2,30,W/2,H/2,Math.max(W,H)*.74);
  g.addColorStop(0,'#1a2854');g.addColorStop(.52,'#0d173a');g.addColorStop(1,'#05091a');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
- let ts=64,shadesA=['#101d42','#122148','#0e1a3d','#13234c'],shadesB=['#0c1634','#0e1a3c','#0f1c40','#0b1430'];
+ let ts=64,shadesA=['#315b32','#365f35','#2e5530','#3b6538'],shadesB=['#294b2d','#2c502f','#263f29','#304e31'];
  for(let y=WALL;y<H-WALL;y+=ts)for(let x=WALL;x<W-WALL;x+=ts){
   let hsh=((x*37+y*71)|0)&15,x2=Math.min(x+ts,W-WALL),y2=Math.min(y+ts,H-WALL),flip=(hsh&1)===0;
   let ca=shadesA[(hsh>>1)&3],cb=shadesB[(hsh>>3)%4];
@@ -784,7 +799,7 @@ function drawFloor3D(){
    ctx.fillStyle=cb;ctx.beginPath();ctx.moveTo(x2,y);ctx.lineTo(x2,y2);ctx.lineTo(x,y2);ctx.closePath();ctx.fill();
   }
   if(hsh===5||hsh===11||hsh===2){
-   ctx.fillStyle='rgba(214,170,86,.11)';ctx.beginPath();ctx.moveTo(x+ts*.3,y+ts*.3);ctx.lineTo(x+ts*.72,y+ts*.36);ctx.lineTo(x+ts*.5,y+ts*.74);ctx.closePath();ctx.fill();
+   ctx.fillStyle='rgba(173,139,84,.28)';ctx.beginPath();ctx.moveTo(x+ts*.3,y+ts*.3);ctx.lineTo(x+ts*.72,y+ts*.36);ctx.lineTo(x+ts*.5,y+ts*.74);ctx.closePath();ctx.fill();
   }
  }
  // низкополигональная ритуальная печать в центре
@@ -817,7 +832,7 @@ function wallBoxF(x0,x1,y0,y1,ht,top='#3a4d86',side='#243566'){
 }
 function drawWalls3D(room){
  let open={left:room.cleared&&room.doors.left,right:room.cleared&&room.doors.right,up:room.cleared&&room.doors.up,down:room.cleared&&room.doors.down};
- let h=48,t=WALL,gap=DOOR_GAP,topC='#35487f',sideC='#22335f',postC='#3f5390',goldC='#c9a45a';
+ let h=48,t=WALL,gap=DOOR_GAP,topC='#7c5a38',sideC='#4d3524',postC='#70492b',goldC='#c5a86a';
  function wallBox(x,y,w,d,ht=h){wallBoxF(x-w/2,x+w/2,y-d/2,y+d/2,ht||h,topC,sideC)}
  function goldStud(x,y,z){facetSphere(x,y,z,3.4,3.4,3.4,goldC,{seg:4,rings:2,jit:.12,cull:true})}
  function hw(y,hasDoor){
@@ -870,12 +885,12 @@ function drawWalls3D(room){
 function drawBlock3D(b){
  let x=b.x*W,y=b.y*H,w=b.w,d=b.h,ht=58;
  shadow3(x+8,y+11,w*.62,d*.66,.42);
- let out=[],base='#4a5c94',rot=TAU/16;
+ let out=[],base='#7a5735',rot=TAU/16;
  let levels=[[ht,.58],[ht-10,.8],[ht*.4,1.0],[0,1.06]];
  let rings=levels.map(([z,k])=>ringPts(x,y,z,w*.5*k,d*.5*k,8,rot));
  tubeFaces(out,rings,base,{cull:true,jit:.11,seam:.7});
  drawFaces(out);
- // золотые руны-кристаллы
+ // деревянные кольца среза и колья
  let g1=[];
  prismFaces(g1,[x,y,ht+3],[x,y,ht+14],4.6,0.2,'#e8b24c',{sides:4,jit:.1,k:.28,cull:true,capA:false});
  prismFaces(g1,[x,y,ht+3],[x,y,ht-2],4.6,0.2,'#c58f36',{sides:4,jit:.1,k:.15,cull:true,capB:false});
