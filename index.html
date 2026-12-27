@@ -362,82 +362,182 @@ function drawPlayer(){
  ctx.fillStyle=PAL.mid;ctx.save();ctx.translate(0,-step*1.2);drawRevolver2D(player.recoil,player.cylinder);ctx.restore();
  ctx.restore();
 }
-// === 3D STYLE: объёмная проекция и детализированные модели ===
-const P3SX=.24,P3SY=.88;
+// === 3D STYLE: низкополигональные модели (low-poly, flat shading) ===
+const P3SX=.24,P3SY=.88,TAU=Math.PI*2;
 function proj(x,y,z){return [x-z*P3SX,y-z*P3SY]}
-function poly3(pts,fill,stroke,lw=1){
- ctx.beginPath();
- for(let i=0;i<pts.length;i++){let [sx,sy]=proj(pts[i][0],pts[i][1],pts[i][2]||0);if(i)ctx.lineTo(sx,sy);else ctx.moveTo(sx,sy)}
- ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=lw;ctx.stroke()}
+const V3=(()=>{let l=Math.hypot(P3SX,P3SY,1);return [P3SX/l,P3SY/l,1/l]})();
+const L3=(()=>{let x=-.36,y=-.3,z=.88,l=Math.hypot(x,y,z);return [x/l,y/l,z/l]})();
+const _rgbCache=new Map(),_litCache=new Map();
+function rgbOf(h){
+ let v=_rgbCache.get(h);if(v)return v;
+ let s=h.charAt(0)==='#'?h.slice(1):h;if(s.length===3)s=s[0]+s[0]+s[1]+s[1]+s[2]+s[2];
+ v=[parseInt(s.slice(0,2),16)|0,parseInt(s.slice(2,4),16)|0,parseInt(s.slice(4,6),16)|0];_rgbCache.set(h,v);return v;
 }
-function hullFill3(pts,fill,stroke){
- let pr=pts.map(p=>proj(p[0],p[1],p[2]||0)).sort((a,b)=>a[0]-b[0]||a[1]-b[1]);
- const cross=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);
- let lo=[],hi=[];
- for(let p of pr){while(lo.length>=2&&cross(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
- for(let i=pr.length-1;i>=0;i--){let p=pr[i];while(hi.length>=2&&cross(hi[hi.length-2],hi[hi.length-1],p)<=0)hi.pop();hi.push(p)}
- let h=lo.slice(0,-1).concat(hi.slice(0,-1));
- ctx.beginPath();for(let i=0;i<h.length;i++)if(i)ctx.lineTo(h[i][0],h[i][1]);else ctx.moveTo(h[i][0],h[i][1]);
- ctx.closePath();if(fill){ctx.fillStyle=fill;ctx.fill()}if(stroke){ctx.strokeStyle=stroke;ctx.lineWidth=1;ctx.stroke()}
+function _lit(hex,k,alpha){
+ k=clamp(k,.08,1.7);let q=Math.round(k*48)/48,key=hex+'|'+q+'|'+(alpha===undefined?1:alpha),s=_litCache.get(key);
+ if(!s){
+  let c=rgbOf(hex),r=Math.min(255,Math.round(c[0]*q)),g=Math.min(255,Math.round(c[1]*q)),b=Math.min(255,Math.round(c[2]*q));
+  s=alpha===undefined?'rgb('+r+','+g+','+b+')':'rgba('+r+','+g+','+b+','+alpha+')';
+  if(_litCache.size>5000)_litCache.clear();_litCache.set(key,s);
+ }
+ return s;
 }
-function box3(cx,cy,w,d,h,top,front,side,edge){
- let x0=cx-w/2,x1=cx+w/2,y0=cy-d/2,y1=cy+d/2;
- poly3([[x1,y0,0],[x1,y1,0],[x1,y1,h],[x1,y0,h]],side,edge);
- poly3([[x0,y1,0],[x1,y1,0],[x1,y1,h],[x0,y1,h]],front,edge);
- poly3([[x0,y0,h],[x1,y0,h],[x1,y1,h],[x0,y1,h]],top,edge);
+function addFace(out,pts,base,opt){
+ let d=0;for(let p of pts)d+=p[0]*V3[0]+p[1]*V3[1]+p[2]*V3[2];
+ out.push({p:pts,c:base,o:opt||{},d:d/pts.length});
 }
-function sphere3(x,y,z,rx,ry,c){
- let [sx,sy]=proj(x,y,z);
- ctx.save();ctx.translate(sx,sy);ctx.scale(rx,ry);
- let g=ctx.createRadialGradient(-.32,-.38,.04,0,0,1.14);
- g.addColorStop(0,c.hi);g.addColorStop(.44,c.mid);g.addColorStop(1,c.dark);
- ctx.fillStyle=g;ctx.beginPath();ctx.arc(0,0,1,0,Math.PI*2);ctx.fill();
- if(c.edge){ctx.strokeStyle=c.edge;ctx.lineWidth=1/rx;ctx.stroke()}
- ctx.restore();
+function drawFaces(out){out.sort((a,b)=>a.d-b.d);for(let f of out)facet(f.p,f.c,f.o)}
+function facet(pts,base,opt){
+ if(!pts||pts.length<3)return;opt=opt||{};
+ let a=pts[0],b=pts[1],c=pts[2];
+ let ux=b[0]-a[0],uy=b[1]-a[1],uz=b[2]-a[2],vx=c[0]-a[0],vy=c[1]-a[1],vz=c[2]-a[2];
+ let nx=uy*vz-uz*vy,ny=uz*vx-ux*vz,nz=ux*vy-uy*vx,nl=Math.hypot(nx,ny,nz);
+ if(nl<1e-6)return;nx/=nl;ny/=nl;nz/=nl;
+ if(opt.invert){nx=-nx;ny=-ny;nz=-nz}
+ let dv=nx*V3[0]+ny*V3[1]+nz*V3[2];
+ if(opt.cull&&dv<=0.0005)return;
+ if(dv<0){nx=-nx;ny=-ny;nz=-nz;dv=-dv}
+ let k;
+ if(opt.emissive)k=(opt.k!==undefined?opt.k:1);
+ else{
+  let dl=Math.max(0,nx*L3[0]+ny*L3[1]+nz*L3[2]);
+  k=.40+.60*dl+.14*dv+(opt.k||0);
+ }
+ if(opt.jit){let h=Math.sin(a[0]*1.31+b[1]*2.17+c[2]*3.07)*43758.5453;k*=1+((h-Math.floor(h))-.5)*opt.jit}
+ let col=opt.alpha!==undefined?_lit(base,k,opt.alpha):_lit(base,k);
+ ctx.fillStyle=col;ctx.beginPath();
+ for(let i=0;i<pts.length;i++){let p=pts[i],x=p[0]-p[2]*P3SX,y=p[1]-p[2]*P3SY;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y)}
+ ctx.closePath();ctx.fill();
+ if(opt.seam!==0){ctx.strokeStyle=col;ctx.lineWidth=opt.seam||.7;ctx.lineJoin='round';ctx.stroke()}
 }
-function tube3(pts,c1,c2,edge){
+function quadFace(out,p0,p1,p2,p3,base,opt){addFace(out,[p0,p1,p2],base,opt);addFace(out,[p0,p2,p3],base,opt)}
+function ringPts(cx,cy,z,rx,ry,n,rot=0){
+ let a=[];for(let i=0;i<n;i++){let t=rot+i*TAU/n;a.push([cx+Math.cos(t)*rx,cy+Math.sin(t)*ry,z])}return a;
+}
+function tubeFaces(out,rings,base,opt,capTop=true,capBottom=true){
+ let n=rings[0].length,o=opt||{};
+ for(let k=0;k<rings.length-1;k++){
+  let r0=rings[k],r1=rings[k+1];
+  for(let i=0;i<n;i++){let j=(i+1)%n;addFace(out,[r0[i],r1[i],r1[j]],base,o);addFace(out,[r0[i],r1[j],r0[j]],base,o)}
+ }
+ if(capTop)addFace(out,rings[0].slice(),base,o);
+ if(capBottom)addFace(out,rings[rings.length-1].slice().reverse(),base,o);
+}
+function prismFaces(out,p1,p2,r1,r2,base,opt){
+ let o=opt||{};
+ let ax=p2[0]-p1[0],ay=p2[1]-p1[1],az=p2[2]-p1[2],len=Math.hypot(ax,ay,az)||1;ax/=len;ay/=len;az/=len;
+ let rx=0,ry=0,rz=1;if(Math.abs(az)>.92){rx=1;ry=0;rz=0}
+ let ux=ay*rz-az*ry,uy=az*rx-ax*rz,uz=ax*ry-ay*rx,ul=Math.hypot(ux,uy,uz)||1;ux/=ul;uy/=ul;uz/=ul;
+ let vx=ay*uz-az*uy,vy=az*ux-ax*uz,vz=ax*uy-ay*ux;
+ let n=o.sides||6;
+ let r1u=Array.isArray(r1)?r1[0]:r1,r1v=Array.isArray(r1)?r1[1]:r1,r2u=Array.isArray(r2)?r2[0]:r2,r2v=Array.isArray(r2)?r2[1]:r2;
+ let A=[],B=[];
+ for(let i=0;i<n;i++){
+  let t=i*TAU/n,ct=Math.cos(t),st=Math.sin(t);
+  A.push([p1[0]+ux*ct*r1u+vx*st*r1v,p1[1]+uy*ct*r1u+vy*st*r1v,p1[2]+uz*ct*r1u+vz*st*r1v]);
+  B.push([p2[0]+ux*ct*r2u+vx*st*r2v,p2[1]+uy*ct*r2u+vy*st*r2v,p2[2]+uz*ct*r2u+vz*st*r2v]);
+ }
+ let fo={cull:o.cull!==false,jit:o.jit,k:o.k,seam:o.seam,alpha:o.alpha,emissive:o.emissive};
+ for(let i=0;i<n;i++){let j=(i+1)%n;addFace(out,[A[i],A[j],B[j]],base,fo);addFace(out,[A[i],B[j],B[i]],base,fo)}
+ if(o.caps!==false){
+  if(o.capA!==false)addFace(out,A.slice().reverse(),base,fo);
+  if(o.capB!==false)addFace(out,B.slice(),base,fo);
+ }
+}
+function facetPrism(p1,p2,r1,r2,base,opt){let out=[];prismFaces(out,p1,p2,r1,r2,base,opt);drawFaces(out)}
+function facetChain(pts,base,opt){
+ let out=[],o=opt||{};
  for(let i=0;i<pts.length-1;i++){
-  let [x1,y1]=proj(pts[i][0],pts[i][1],pts[i][2]||0),[x2,y2]=proj(pts[i+1][0],pts[i+1][1],pts[i+1][2]||0);
-  let r1=pts[i][3]||2,r2=pts[i+1][3]||2,dx=x2-x1,dy=y2-y1,l=Math.hypot(dx,dy)||1,nx=-dy/l,ny=dx/l;
-  ctx.beginPath();ctx.moveTo(x1+nx*r1,y1+ny*r1);ctx.lineTo(x2+nx*r2,y2+ny*r2);ctx.lineTo(x2-nx*r2,y2-ny*r2);ctx.lineTo(x1-nx*r1,y1-ny*r1);ctx.closePath();
-  let g=ctx.createLinearGradient(x1+nx*r1,y1+ny*r1,x1-nx*r1,y1-ny*r1);g.addColorStop(0,c1);g.addColorStop(1,c2);
-  ctx.fillStyle=g;ctx.fill();if(edge){ctx.strokeStyle=edge;ctx.lineWidth=.8;ctx.stroke()}
+  let a=pts[i],b=pts[i+1];
+  let oo={sides:o.sides||6,jit:o.jit,k:o.k,seam:o.seam,alpha:o.alpha,cull:o.cull!==false,caps:true,capA:i===0,capB:i===pts.length-2};
+  prismFaces(out,a,b,a[3]!==undefined?a[3]:(o.r||3),b[3]!==undefined?b[3]:(o.r||3),base,oo);
+ }
+ drawFaces(out);
+}
+function sphereFaces(out,cx,cy,cz,rx,ry,rz,base,opt){
+ let o=opt||{},U=o.seg||8,R=o.rings||5,fo={cull:o.cull===true,jit:o.jit,k:o.k,seam:o.seam,alpha:o.alpha,emissive:o.emissive};
+ let pt=(j,i)=>{let phi=-Math.PI/2+Math.PI*j/R,th=i*TAU/U,cp=Math.cos(phi),sp=Math.sin(phi);return [cx+rx*cp*Math.cos(th),cy+ry*cp*Math.sin(th),cz+rz*sp]};
+ for(let j=0;j<R;j++)for(let i=0;i<U;i++){
+  if(j===0)addFace(out,[pt(0,0),pt(1,i+1),pt(1,i)],base,fo);
+  else if(j===R-1)addFace(out,[pt(R-1,i),pt(R-1,i+1),pt(R,0)],base,fo);
+  else{addFace(out,[pt(j,i),pt(j,i+1),pt(j+1,i+1)],base,fo);addFace(out,[pt(j,i),pt(j+1,i+1),pt(j+1,i)],base,fo)}
  }
 }
+function facetSphere(cx,cy,cz,rx,ry,rz,base,opt){let out=[];sphereFaces(out,cx,cy,cz,rx,ry,rz,base,opt);drawFaces(out)}
 function shadow3(x,y,rx,ry,a=.42){ctx.save();ctx.fillStyle='rgba(2,4,14,'+a+')';ctx.beginPath();ctx.ellipse(x,y+3,rx,ry,0,0,Math.PI*2);ctx.fill();ctx.restore()}
+
+// --- окружение: низкополигональный пол, стены и колонны ---
 function drawFloor3D(){
- let g=ctx.createRadialGradient(W/2,H/2,30,W/2,H/2,Math.max(W,H)*.72);
- g.addColorStop(0,'#1c2b5a');g.addColorStop(.58,'#0d173a');g.addColorStop(1,'#05091d');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
- let ts=54;
+ let g=ctx.createRadialGradient(W/2,H/2,30,W/2,H/2,Math.max(W,H)*.74);
+ g.addColorStop(0,'#1a2854');g.addColorStop(.52,'#0d173a');g.addColorStop(1,'#05091a');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
+ let ts=64,shadesA=['#101d42','#122148','#0e1a3d','#13234c'],shadesB=['#0c1634','#0e1a3c','#0f1c40','#0b1430'];
  for(let y=WALL;y<H-WALL;y+=ts)for(let x=WALL;x<W-WALL;x+=ts){
-  let hsh=((x*73+y*131)|0)&7;
-  ctx.fillStyle='rgba('+(22+hsh*3)+','+(36+hsh*3)+','+(78+hsh*5)+',.32)';ctx.fillRect(x+2,y+2,ts-4,ts-4);
-  ctx.strokeStyle='rgba(132,164,235,.09)';ctx.strokeRect(x+.5,y+.5,ts-1,ts-1);
-  if(hsh===3){ctx.strokeStyle='rgba(150,180,245,.14)';ctx.beginPath();ctx.moveTo(x+12,y+8);ctx.lineTo(x+26,y+24);ctx.lineTo(x+20,y+42);ctx.stroke()}
+  let hsh=((x*37+y*71)|0)&15,x2=Math.min(x+ts,W-WALL),y2=Math.min(y+ts,H-WALL),flip=(hsh&1)===0;
+  let ca=shadesA[(hsh>>1)&3],cb=shadesB[(hsh>>3)%4];
+  if(flip){
+   ctx.fillStyle=ca;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y);ctx.lineTo(x2,y2);ctx.closePath();ctx.fill();
+   ctx.fillStyle=cb;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y2);ctx.lineTo(x,y2);ctx.closePath();ctx.fill();
+  }else{
+   ctx.fillStyle=ca;ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x2,y);ctx.lineTo(x,y2);ctx.closePath();ctx.fill();
+   ctx.fillStyle=cb;ctx.beginPath();ctx.moveTo(x2,y);ctx.lineTo(x2,y2);ctx.lineTo(x,y2);ctx.closePath();ctx.fill();
+  }
+  if(hsh===5||hsh===11||hsh===2){
+   ctx.fillStyle='rgba(214,170,86,.11)';ctx.beginPath();ctx.moveTo(x+ts*.3,y+ts*.3);ctx.lineTo(x+ts*.72,y+ts*.36);ctx.lineTo(x+ts*.5,y+ts*.74);ctx.closePath();ctx.fill();
+  }
  }
- let lx=state==='menu'?W/2:player.x,ly=state==='menu'?H/2:player.y,lg=ctx.createRadialGradient(lx,ly,8,lx,ly,230);
- lg.addColorStop(0,'rgba(150,190,255,.18)');lg.addColorStop(1,'rgba(150,190,255,0)');ctx.fillStyle=lg;ctx.fillRect(0,0,W,H);
- ctx.save();ctx.strokeStyle='rgba(120,155,230,.10)';ctx.lineWidth=1.5;
- ctx.beginPath();ctx.ellipse(W/2,H/2,96,62,0,0,Math.PI*2);ctx.stroke();
- ctx.beginPath();ctx.ellipse(W/2,H/2,82,52,0,0,Math.PI*2);ctx.stroke();
- for(let i=0;i<8;i++){let a=i*Math.PI/4;ctx.beginPath();ctx.moveTo(W/2+Math.cos(a)*82,H/2+Math.sin(a)*52);ctx.lineTo(W/2+Math.cos(a)*96,H/2+Math.sin(a)*62);ctx.stroke()}
- ctx.restore();
+ // низкополигональная ритуальная печать в центре
+ let cx=W/2,cy=H/2,rx=120,ry=78;
+ for(let i=0;i<16;i++){
+  let a0=i*TAU/16,a1=(i+1)*TAU/16;
+  ctx.fillStyle=i%2?'rgba(96,116,178,.22)':'rgba(52,68,124,.30)';
+  ctx.beginPath();ctx.moveTo(cx+Math.cos(a0)*rx*.76,cy+Math.sin(a0)*ry*.76);ctx.lineTo(cx+Math.cos(a0)*rx,cy+Math.sin(a0)*ry);ctx.lineTo(cx+Math.cos(a1)*rx,cy+Math.sin(a1)*ry);ctx.lineTo(cx+Math.cos(a1)*rx*.76,cy+Math.sin(a1)*ry*.76);ctx.closePath();ctx.fill();
+  if(i%2===0){
+   let a=(a0+a1)/2,nx=cx+Math.cos(a)*(rx+10),ny=cy+Math.sin(a)*(ry+9);
+   ctx.fillStyle='rgba(214,170,86,.5)';ctx.beginPath();ctx.moveTo(nx,ny-5);ctx.lineTo(nx+5,ny);ctx.lineTo(nx,ny+5);ctx.lineTo(nx-5,ny);ctx.closePath();ctx.fill();
+  }
+ }
+ for(let i=0;i<12;i++){
+  let a0=i*TAU/12,a1=(i+1)*TAU/12;
+  ctx.fillStyle=i%2?'rgba(34,52,102,.55)':'rgba(22,38,82,.6)';
+  ctx.beginPath();ctx.moveTo(cx,cy);ctx.lineTo(cx+Math.cos(a0)*rx*.7,cy+Math.sin(a0)*ry*.7);ctx.lineTo(cx+Math.cos(a1)*rx*.7,cy+Math.sin(a1)*ry*.7);ctx.closePath();ctx.fill();
+  if(i%3===0){ctx.fillStyle='rgba(214,170,86,.28)';let ax=cx+Math.cos(a0)*rx*.68,ay=cy+Math.sin(a0)*ry*.68,bx=cx+Math.cos(a1)*rx*.68,by=cy+Math.sin(a1)*ry*.68;ctx.beginPath();ctx.moveTo(ax,ay);ctx.lineTo(cx+Math.cos((a0+a1)/2)*rx*.5,cy+Math.sin((a0+a1)/2)*ry*.5);ctx.lineTo(bx,by);ctx.closePath();ctx.fill()}
+ }
+ let lx=state==='menu'?W/2:player.x,ly=state==='menu'?H/2:player.y,lg=ctx.createRadialGradient(lx,ly,8,lx,ly,240);
+ lg.addColorStop(0,'rgba(170,190,255,.13)');lg.addColorStop(1,'rgba(170,190,255,0)');ctx.fillStyle=lg;ctx.fillRect(0,0,W,H);
+}
+function wallBoxF(x0,x1,y0,y1,ht,top='#3a4d86',side='#243566'){
+ if(x1-x0<1||y1-y0<1)return;
+ let out=[];
+ quadFace(out,[x0,y0,ht],[x1,y0,ht],[x1,y1,ht],[x0,y1,ht],top,{jit:.09,seam:.7});
+ quadFace(out,[x0,y1,0],[x1,y1,0],[x1,y1,ht],[x0,y1,ht],side,{jit:.1,seam:.7});
+ quadFace(out,[x1,y0,0],[x1,y1,0],[x1,y1,ht],[x1,y0,ht],side,{jit:.1,seam:.7});
+ drawFaces(out);
 }
 function drawWalls3D(room){
  let open={left:room.cleared&&room.doors.left,right:room.cleared&&room.doors.right,up:room.cleared&&room.doors.up,down:room.cleared&&room.doors.down};
- let h=44,t=WALL,gap=DOOR_GAP;
- function wallBox(x,y,w,d,ht=ht0){box3(x,y,w,d,ht,'#33498a','#1d2d5e','#101a3c','#7d99d8')}
- let ht0=h;
+ let h=48,t=WALL,gap=DOOR_GAP,topC='#35487f',sideC='#22335f',postC='#3f5390',goldC='#c9a45a';
+ function wallBox(x,y,w,d,ht=h){wallBoxF(x-w/2,x+w/2,y-d/2,y+d/2,ht||h,topC,sideC)}
+ function goldStud(x,y,z){facetSphere(x,y,z,3.4,3.4,3.4,goldC,{seg:4,rings:2,jit:.12,cull:true})}
  function hw(y,hasDoor){
   let segs=hasDoor?[[0,W/2-gap],[W/2+gap,W]]:[[0,W]];
   for(let [a,b] of segs)if(b>a)wallBox((a+b)/2,y+t/2,b-a,t);
   if(hasDoor){
    let cx=W/2;
-   wallBox(cx-gap-5,y+t/2,10,t,h+8);wallBox(cx+gap+5,y+t/2,10,t,h+8);
-   poly3([[cx-gap-8,y+t,h+2],[cx+gap+8,y+t,h+2],[cx+gap+8,y+t,h+12],[cx-gap-8,y+t,h+12]],'#3c5496','#a2bdf2');
-   let gl=ctx.createLinearGradient(0,y,0,y+30);gl.addColorStop(0,'rgba(140,185,255,.34)');gl.addColorStop(1,'rgba(140,185,255,0)');
-   ctx.fillStyle=gl;ctx.fillRect(cx-gap,y,gap*2,30);
-   if(!room.cleared)for(let x=cx-gap+12;x<cx+gap;x+=15)wallBox(x,y+t/2,4,t,h-2);
+   wallBox(cx-gap-6,y+t/2,12,t,h+6);wallBox(cx+gap+6,y+t/2,12,t,h+6);
+   wallBoxF(cx-gap-10,cx+gap+10,y+t*.12,y+t,h+13,'#5569a8','#31457d');
+   let out=[];quadFace(out,[cx-gap-10,y+t,h+13],[cx+gap+10,y+t,h+13],[cx+gap+10,y+t,h+22],[cx-gap-10,y+t,h+22],'#405590',{jit:.08});drawFaces(out);
+   goldStud(cx,y+t+1,h+17);
+   let gl=ctx.createLinearGradient(0,y,0,y+34);gl.addColorStop(0,'rgba(170,200,255,.28)');gl.addColorStop(1,'rgba(170,200,255,0)');
+   ctx.fillStyle=gl;ctx.fillRect(cx-gap,y,gap*2,34);
+   if(!room.cleared){
+    let bo=[];
+    for(let x=cx-gap+13;x<cx+gap;x+=16){
+     prismFaces(bo,[x,y+t/2,0],[x,y+t/2,h-3],3.2,2.6,'#4c6099',{sides:4,cull:true,jit:.1,capA:false});
+     prismFaces(bo,[x,y+t/2,h-3],[x,y+t/2,h+5],2.4,0.2,goldC,{sides:4,cull:true,jit:.08,capA:false});
+    }
+    prismFaces(bo,[cx-gap+8,y+t/2,h*.55],[cx+gap-8,y+t/2,h*.55],2.6,2.6,'#3a4c82',{sides:4,cull:true,jit:.08});
+    drawFaces(bo);
+   }
   }
  }
  function vw(x,hasDoor){
@@ -445,179 +545,381 @@ function drawWalls3D(room){
   for(let [a,b] of segs)if(b>a)wallBox(x+t/2,(a+b)/2,t,b-a);
   if(hasDoor){
    let cy=H/2;
-   wallBox(x+t/2,cy-gap-5,t,10,h+8);wallBox(x+t/2,cy+gap+5,t,10,h+8);
-   poly3([[x+t,cy-gap-8,h+2],[x+t,cy+gap+8,h+2],[x+t,cy+gap+8,h+12],[x+t,cy-gap-8,h+12]],'#3c5496','#a2bdf2');
-   let gl=ctx.createLinearGradient(x,0,x+30,0);gl.addColorStop(0,'rgba(140,185,255,.3)');gl.addColorStop(1,'rgba(140,185,255,0)');
-   ctx.fillStyle=gl;ctx.fillRect(x,cy-gap,30,gap*2);
-   if(!room.cleared)for(let y=cy-gap+12;y<cy+gap;y+=15)wallBox(x+t/2,y,t,4,h-2);
+   wallBox(x+t/2,cy-gap-6,t,12,h+6);wallBox(x+t/2,cy+gap+6,t,12,h+6);
+   wallBoxF(x+t*.12,x+t,cy-gap-10,cy+gap+10,h+13,'#4c619e','#2c3f76');
+   let out=[];quadFace(out,[x+t,cy-gap-10,h+13],[x+t,cy+gap+10,h+13],[x+t,cy+gap+10,h+22],[x+t,cy-gap-10,h+22],'#3c508a',{jit:.08});drawFaces(out);
+   goldStud(x+t+1,cy,h+17);
+   let gl=ctx.createLinearGradient(x,0,x+34,0);gl.addColorStop(0,'rgba(170,200,255,.25)');gl.addColorStop(1,'rgba(170,200,255,0)');
+   ctx.fillStyle=gl;ctx.fillRect(x,cy-gap,34,gap*2);
+   if(!room.cleared){
+    let bo=[];
+    for(let y=cy-gap+13;y<cy+gap;y+=16){
+     prismFaces(bo,[x+t/2,y,0],[x+t/2,y,h-3],3.2,2.6,'#4c6099',{sides:4,cull:true,jit:.1,capA:false});
+     prismFaces(bo,[x+t/2,y,h-3],[x+t/2,y,h+5],2.4,0.2,goldC,{sides:4,cull:true,jit:.08,capA:false});
+    }
+    prismFaces(bo,[x+t/2,cy-gap+8,h*.55],[x+t/2,cy+gap-8,h*.55],2.6,2.6,'#3a4c82',{sides:4,cull:true,jit:.08});
+    drawFaces(bo);
+   }
   }
  }
  hw(0,open.up);vw(0,open.left);vw(W-t,open.right);
  return ()=>hw(H-t,open.down);
 }
 function drawBlock3D(b){
- let x=b.x*W,y=b.y*H,w=b.w,h=b.h,ht=52;
- shadow3(x+7,y+9,w*.62,h*.64,.45);
- box3(x,y,w,h,ht,'#3d5596','#22336a','#131d44','#8ba7e2');
- poly3([[x-w/2+7,y-h/2+7,ht+1],[x+w/2-7,y-h/2+7,ht+1],[x+w/2-7,y+h/2-7,ht+1],[x-w/2+7,y+h/2-7,ht+1]],'rgba(145,180,250,.13)','#6f8ccb');
- ctx.save();ctx.strokeStyle='rgba(170,200,255,.24)';ctx.lineWidth=1;
- let fy=y+h/2;
- for(let i=1;i<=3;i++){let [sx,sy]=proj(x-w/2+12+i*(w-24)/4,fy,ht*(i%2?.62:.35));ctx.beginPath();ctx.moveTo(sx,sy);ctx.lineTo(sx+5,sy+12);ctx.stroke()}
- let [rx,ry]=proj(x,y+h/2,ht*.55);ctx.strokeStyle='rgba(140,180,255,.28)';ctx.beginPath();ctx.ellipse(rx,ry,8,11,0,0,Math.PI*2);ctx.stroke();
- ctx.restore();
+ let x=b.x*W,y=b.y*H,w=b.w,d=b.h,ht=58;
+ shadow3(x+8,y+11,w*.62,d*.66,.42);
+ let out=[],base='#4a5c94',rot=TAU/16;
+ let levels=[[ht,.58],[ht-10,.8],[ht*.4,1.0],[0,1.06]];
+ let rings=levels.map(([z,k])=>ringPts(x,y,z,w*.5*k,d*.5*k,8,rot));
+ tubeFaces(out,rings,base,{cull:true,jit:.11,seam:.7});
+ drawFaces(out);
+ // золотые руны-кристаллы
+ let g1=[];
+ prismFaces(g1,[x,y,ht+3],[x,y,ht+14],4.6,0.2,'#e8b24c',{sides:4,jit:.1,k:.28,cull:true,capA:false});
+ prismFaces(g1,[x,y,ht+3],[x,y,ht-2],4.6,0.2,'#c58f36',{sides:4,jit:.1,k:.15,cull:true,capB:false});
+ drawFaces(g1);
+ ctx.save();ctx.globalAlpha=.28;let gg=ctx.createRadialGradient(x,y-ht*.55,1,x,y-ht*.55,26);gg.addColorStop(0,'#ffd27a');gg.addColorStop(1,'rgba(255,180,70,0)');ctx.fillStyle=gg;ctx.fillRect(x-30,y-ht*.55-30,60,60);ctx.restore();
+ // руны на гранях
+ let yF=y+d*.5*.93;
+ for(let i=-1;i<=1;i++){let rx=x+i*w*.2;facet([[rx-4,yF+1.2,ht*.52],[rx+4,yF+1.2,ht*.52],[rx,yF+1.2,ht*.52+7]],'#e8b24c',{emissive:true,k:.95,seam:.4})}
+ let xF=x+w*.5*.93;
+ for(let i=-1;i<=1;i++){let ry=y+i*d*.2;facet([[xF+1.2,ry-4,ht*.52],[xF+1.2,ry+4,ht*.52],[xF+1.2,ry,ht*.52+7]],'#e8b24c',{emissive:true,k:.88,seam:.4})}
 }
 function drawPickup3D(p){
- let z=12+Math.sin(timer*4+p.x)*4;shadow3(p.x,p.y,7,3,.3);
- sphere3(p.x,p.y,z,7,7,{hi:'#ffffff',mid:'#8db8ff',dark:'#274a94',edge:'#dce8ff'});
- let [sx,sy]=proj(p.x,p.y,z);ctx.strokeStyle='rgba(190,220,255,.5)';ctx.beginPath();ctx.moveTo(sx,sy-4);ctx.lineTo(sx,sy+4);ctx.stroke();
+ let z=14+Math.sin(timer*4+p.x)*4;shadow3(p.x,p.y,8,3.5,.30);
+ let out=[],top=[p.x,p.y,z+10],bot=[p.x,p.y,z-7];
+ for(let i=0;i<4;i++){
+  let a0=i*TAU/4+Math.PI/4,a1=a0+TAU/4;
+  let m0=[p.x+Math.cos(a0)*6.2,p.y+Math.sin(a0)*6.2,z],m1=[p.x+Math.cos(a1)*6.2,p.y+Math.sin(a1)*6.2,z];
+  addFace(out,[top,m0,m1],'#f0c060',{jit:.14,k:.25});addFace(out,[bot,m1,m0],'#c58f36',{jit:.14,k:.1});
+ }
+ drawFaces(out);
+ let [sx,sy]=proj(p.x,p.y,z+3);ctx.save();ctx.globalAlpha=.8;ctx.fillStyle='#fff3c4';ctx.beginPath();ctx.moveTo(sx,sy-4);ctx.lineTo(sx+2.5,sy);ctx.lineTo(sx,sy+3);ctx.lineTo(sx-2.5,sy);ctx.closePath();ctx.fill();ctx.restore();
 }
 function drawBullet3D(b,enemy){
- let z=enemy?14:18;shadow3(b.x,b.y,4,2,.25);
- let [sx,sy]=proj(b.x,b.y,z),[px,py]=proj(b.x-b.vx*.025,b.y-b.vy*.025,z);
- let g=ctx.createLinearGradient(px,py,sx,sy);g.addColorStop(0,'rgba(120,170,255,0)');g.addColorStop(1,enemy?'#a8c8ff':'#f2f7ff');
- ctx.strokeStyle=g;ctx.lineWidth=enemy?4:3;ctx.beginPath();ctx.moveTo(px,py);ctx.lineTo(sx,sy);ctx.stroke();
- ctx.fillStyle=enemy?'#9dbaff':'#ffffff';ctx.shadowBlur=12;ctx.shadowColor=enemy?'#7ea8ff':'#a8ccff';
- ctx.beginPath();ctx.arc(sx,sy,b.r,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
-}function drawRevolver3D(P,bob,recoil,cyl){
- let [gx,gy]=proj(...P(12-recoil*3,9,22+bob));box3(gx,gy,5,4,9,'#5c4134','#3d2a24','#231815','#b9c8e8');
- let [fx,fy]=proj(...P(19-recoil*3,9,25+bob));box3(fx,fy,10,5,5,'#dce6ff','#8ba0cc','#39496e','#eef4ff');
- let [bx,by]=proj(...P(30-recoil*3,9,25+bob));box3(bx,by,14,3.5,4,'#eef4ff','#8ba0cc','#34446b','#e2ecff');
- poly3([P(24-recoil*3,7.5,29+bob),P(37-recoil*3,7.5,29+bob),P(37-recoil*3,10.5,29+bob),P(24-recoil*3,10.5,29+bob)],'#f2f6ff','#dbe6ff');
- poly3([P(36-recoil*3,8,28+bob),P(38-recoil*3,9,32+bob),P(38-recoil*3,10,28+bob)],'#eef4ff','#ffffff');
- tube3([P(24-recoil*3,9,23+bob,1),P(36-recoil*3,9,23+bob,1)],'#a8bce0','#465880');
- poly3([P(14-recoil*3,9,30+bob),P(17-recoil*3,9,33+bob),P(18-recoil*3,9,29+bob)],'#9fb4dd','#eef4ff');
- let [cx,cy]=proj(...P(22-recoil*3,9,26+bob));
- ctx.fillStyle='#b7c8ea';ctx.strokeStyle='#eef4ff';ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(cx,cy,4.8,5.2,0,0,Math.PI*2);ctx.fill();ctx.stroke();
- ctx.fillStyle='#141c36';for(let i=0;i<6;i++){let ang=cyl+i*Math.PI/3;ctx.beginPath();ctx.arc(cx+Math.cos(ang)*2.8,cy+Math.sin(ang)*3,1.1,0,Math.PI*2);ctx.fill()}
- if(recoil>.08){let [mx,my]=proj(...P(39,9,26+bob));let g=ctx.createRadialGradient(mx,my,1,mx,my,14*recoil+4);g.addColorStop(0,'#ffffff');g.addColorStop(.35,'#9cc6ff');g.addColorStop(1,'rgba(120,180,255,0)');ctx.fillStyle=g;ctx.beginPath();ctx.arc(mx,my,14*recoil+4,0,Math.PI*2);ctx.fill()}
+ let z=enemy?15:18,[sx,sy]=proj(b.x,b.y,z);
+ let vx=b.vx,vy=b.vy,l=Math.hypot(vx,vy)||1,nx=vx/l,ny=vy/l,px=-ny,py=nx;
+ let len=enemy?9:12,wd=enemy?3.6:3.0,tail=enemy?4:7;
+ let t1x=sx+nx*len,t1y=sy+ny*len,t2x=sx-nx*tail+px*wd,t2y=sy-ny*tail+py*wd,t3x=sx-nx*(tail*.4),t3y=sy-ny*(tail*.4),t4x=sx-nx*tail-px*wd,t4y=sy-ny*tail-py*wd;
+ ctx.save();ctx.shadowBlur=8;ctx.shadowColor=enemy?'#ff7a55':'#ffd685';
+ ctx.fillStyle=enemy?'#ffd0a0':'#fff3d0';ctx.beginPath();ctx.moveTo(t1x,t1y);ctx.lineTo(t2x,t2y);ctx.lineTo(t3x,t3y);ctx.closePath();ctx.fill();
+ ctx.fillStyle=enemy?'#c0583e':'#d9b36a';ctx.beginPath();ctx.moveTo(t1x,t1y);ctx.lineTo(t4x,t4y);ctx.lineTo(t3x,t3y);ctx.closePath();ctx.fill();
+ ctx.restore();
+}
+function drawRevolver3D(P,bob,recoil,cyl){
+ let gx=-recoil*3.2,dy=9,hz=26.6+bob;
+ // рукоять
+ facetChain([[12+gx,dy,20.2+bob,2.3],[14.2+gx,dy,23.8+bob,2.0],[16+gx,dy,26.4+bob,1.7]],'#523a2b',{sides:5,jit:.1});
+ // золотой медальон на рукояти
+ facetSphere(...P(13.7+gx,dy+2.1,22.6+bob),1.15,1.15,1.15,'#e8b24c',{seg:5,rings:3,jit:.1,k:.18});
+ // курок и спусковая скоба
+ facetPrism(P(15.2+gx,dy,30+bob),P(13.6+gx,dy,32.6+bob),1.25,0.9,'#4a4658',{sides:4,jit:.08});
+ facetChain([[18.4+gx,dy,25.2+bob,0.85],[17.8+gx,dy,22.8+bob,0.85],[19.8+gx,dy,22.5+bob,0.85],[20.9+gx,dy,25+bob,0.85]],'#6c687c',{sides:4,jit:.06});
+ facetPrism(P(18.6+gx,dy,25.4+bob),P(18.1+gx,dy,23.6+bob),0.7,0.35,'#c9a45a',{sides:4,jit:.05});
+ // рамка
+ facetPrism(P(14+gx,dy,26.8+bob),P(24.5+gx,dy,26.8+bob),[2.9,3.5],[2.6,3.1],'#3b3847',{sides:6,jit:.08});
+ // ствол и кожух
+ facetPrism(P(24+gx,dy,27.2+bob),P(36.5+gx,dy,27.2+bob),[2.0,2.15],[1.7,1.85],'#8d8a9d',{sides:6,jit:.07});
+ facetPrism(P(23.6+gx,dy,29.5+bob),P(35.8+gx,dy,29.5+bob),[1.15,0.85],[0.95,0.7],'#b9b5c8',{sides:4,jit:.06});
+ facetPrism(P(35.8+gx,dy,27.2+bob),P(37.6+gx,dy,27.2+bob),2.1,2.0,'#5b5768',{sides:6,jit:.05});
+ // шомпол под стволом
+ facetPrism(P(25+gx,dy,23.8+bob),P(34.6+gx,dy,23.8+bob),1.05,0.95,'#6a6578',{sides:5,jit:.06});
+ // вращающийся барабан
+ facetPrism(P(18.8+gx,dy,hz),P(24+gx,dy,hz),3.15,3.05,'#a39eb0',{sides:6,jit:.08});
+ for(let k=0;k<6;k++){
+  let ang=cyl+k*TAU/6,cy0=Math.cos(ang),sz0=Math.sin(ang);
+  if(cy0*.66+sz0*.75<-0.15)continue;
+  let py=dy+cy0*3.22,pz=hz+sz0*3.22;
+  facetPrism(P(19.3+gx,py,pz),P(23.5+gx,py,pz),0.62,0.58,k===0?'#e8b24c':'#2e2b38',{sides:4,jit:.05,caps:true,k:k===0?.15:0});
+ }
+ // прицел и мушка
+ facetPrism(P(34.6+gx,dy,30.2+bob),P(35.1+gx,dy,32.8+bob),0.7,0.35,'#f0d27a',{sides:4,jit:.05,caps:true});
+ // вспышка низкополигональная
+ if(recoil>.08){
+  let [mx,my]=proj(...P(40+gx,dy,27+bob)),r=9+15*recoil;
+  ctx.save();ctx.globalAlpha=Math.min(1,recoil*1.5);
+  let gl=ctx.createRadialGradient(mx,my,1,mx,my,r*1.5);gl.addColorStop(0,'rgba(255,235,170,.55)');gl.addColorStop(1,'rgba(255,180,70,0)');
+  ctx.fillStyle=gl;ctx.beginPath();ctx.arc(mx,my,r*1.5,0,TAU);ctx.fill();
+  let n=8;
+  for(let i=0;i<n;i++){
+   let a0=i*TAU/n,a1=a0+TAU/n,rO=i%2?r*.78:r,rI=r*.34;
+   ctx.fillStyle=i%2?'#ffe9b0':'#e8a84a';
+   ctx.beginPath();ctx.moveTo(mx+Math.cos(a0)*rI,my+Math.sin(a0)*rI);ctx.lineTo(mx+Math.cos(a0)*rO,my+Math.sin(a0)*rO);ctx.lineTo(mx+Math.cos(a1)*rI,my+Math.sin(a1)*rI);ctx.closePath();ctx.fill();
+  }
+  ctx.restore();
+ }
 }
 function drawPlayer3D(){
- let step=player.moving?Math.sin(player.walk):0,bob=player.moving?Math.abs(Math.sin(player.walk))*2.4:Math.sin(timer*2.6)*.8;
+ let step=player.moving?Math.sin(player.walk):0,bob=player.moving?Math.abs(Math.sin(player.walk))*2.2:Math.sin(timer*2.4)*.9;
  let roll=player.roll>0,zDrop=roll?11:0,c=Math.cos(player.angle),s=Math.sin(player.angle);
- let rp=player.rollProgress,dir=player.rollDx*c+player.rollDy*s>=0?1:-1;
- let tumble=roll?rp*Math.PI*2*dir:0,hop=roll?Math.sin(rp*Math.PI)*14:0;
+ let rp=player.rollProgress,rdir=player.rollDx*c+player.rollDy*s>=0?1:-1,tumble=roll?rp*TAU*rdir:0,hop=roll?Math.sin(rp*Math.PI)*15:0;
  const P=(dx,dy,z)=>{
   let f=dx,zz=(z-zDrop)*(roll?.78:1)-22;
   if(roll){let nf=f*Math.cos(tumble)-zz*Math.sin(tumble),nz=f*Math.sin(tumble)+zz*Math.cos(tumble);f=nf;zz=nz}
   return [player.x+f*c-dy*s,player.y+f*s+dy*c,zz+22+hop];
  };
- shadow3(player.x,player.y,roll?20:16,roll?9:7,roll?.34:.48);
+ const ringL=(cx,cy,z,rx,ry,n=8,rot=TAU/16)=>{let a=[];for(let i=0;i<n;i++){let t=rot+i*TAU/n;a.push(P(cx+Math.cos(t)*rx,cy+Math.sin(t)*ry,z))}return a};
+ const Lr=(dx,dy,z,r)=>[...P(dx,dy,z),r];
+ const rollBias=roll?rdir*rp:0;
+ shadow3(player.x,player.y,roll?21:16,roll?9:7,roll?.32:.45);
  if(player.inv>0&&Math.floor(player.inv*15)%2)ctx.globalAlpha=.45;
- let sway=step*2.2;
- let H0=P(-11,-11-sway,4),H1=P(-11,11+sway,4),H2=P(11,11+sway,4),H3=P(11,-11-sway,4);
- let S0=P(-8,-9,33+bob),S1=P(-8,9,33+bob),S2=P(8,9,33+bob),S3=P(8,-9,33+bob);
- hullFill3([H0,H1,H2,H3,S0,S1,S2,S3,
-   P(-9,-9,49+bob),P(-9,9,49+bob),P(7,9,49+bob),P(7,-9,49+bob),
-   P(-9,-9,57+bob),P(-9,9,57+bob),P(7,9,57+bob),P(7,-9,57+bob),
-   P(2,12,30+bob),P(22,12,20+bob),P(24,6,20+bob)],'#1b2854','#5672b0');
- tube3([P(-2,-5,14,4.5),P(-3+step*5,-5,2,4)],'#4a5c8c','#101733','#8ba4dd');
- tube3([P(-2,5,14,4.5),P(-3-step*5,5,2,4)],'#4a5c8c','#101733','#8ba4dd');
- poly3([H0,S0,S1,H1],'#16224a','#5c76b0');
- poly3([H1,S1,S2,H2],'#1c2a55','#6b86c6');
- poly3([H2,S2,S3,H3],'#33498a','#9db6ee');
- poly3([H3,S3,S0,H0],'#2c3f78','#7d99d8');
- poly3([S0,S3,S2,S1],'#4a63a8','#b2c8f5');
- poly3([P(8,-4,32+bob),P(11,-6,4),P(9,-2,4)],'rgba(16,24,54,.45)',null);
- poly3([P(8,4,32+bob),P(11,6,4),P(9,2,4)],'rgba(16,24,54,.45)',null);
- poly3([P(7,-7,32+bob),P(10,-3,20+bob),P(6,-4,22+bob)],'#8ca8e0','#dce8ff');
- poly3([P(7,7,32+bob),P(10,3,20+bob),P(6,4,22+bob)],'#8ca8e0','#dce8ff');
- poly3([P(-6,-10,18+bob),P(9,-10,18+bob),P(9,10,18+bob),P(-6,10,18+bob)],'#121a38','#5b72a8');
- poly3([P(7,-3,19+bob),P(9,-3,19+bob),P(9,3,19+bob),P(7,3,19+bob)],'#dbe5ff','#ffffff');
- tube3([P(0,0,31+bob,6),P(0,0,38+bob,5)],'#4a619c','#1b2852','#8ba4dd');
- sphere3(...P(0,-8,30+bob),5,5,{hi:'#6d87c4',mid:'#33498a',dark:'#141e42'});
- sphere3(...P(0,8,30+bob),5,5,{hi:'#6d87c4',mid:'#33498a',dark:'#141e42'});
- sphere3(...P(0,0,41+bob),9,9,{hi:'#e6eeff',mid:'#98b0e4',dark:'#324675',edge:'#dce6ff'});
- let [hx,hy]=proj(...P(-1,0,48+bob));ctx.fillStyle='#1b2750';ctx.strokeStyle='#c8d8ff';ctx.lineWidth=1;
- ctx.beginPath();ctx.ellipse(hx,hy,13,11,0,0,Math.PI*2);ctx.fill();ctx.stroke();
- poly3([P(-7,-7,47+bob),P(-7,7,47+bob),P(-4,6,56+bob),P(-4,-6,56+bob)],'#243363','#a6bdf0');
- poly3([P(-4,-6,56+bob),P(-4,6,56+bob),P(6,6,56+bob),P(6,-6,56+bob)],'#33498a','#c8d8ff');
- let [e1x,e1y]=proj(...P(8,-3,42+bob)),[e2x,e2y]=proj(...P(8,3,42+bob));
- ctx.fillStyle='#a8d0ff';ctx.shadowBlur=7;ctx.shadowColor='#8fc0ff';
- ctx.beginPath();ctx.arc(e1x,e1y,1.4,0,Math.PI*2);ctx.arc(e2x,e2y,1.4,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
- sphere3(...P(2,-8,30+bob),4.5,4.5,{hi:'#8ca8e0',mid:'#415999',dark:'#17224a'});
- tube3([P(2,-8,30+bob,4),P(6,-11-step*2,20+bob,2.8)],'#5b76b8','#1b2852','#a8c0ef');
- sphere3(...P(2,8,30+bob),4.5,4.5,{hi:'#8ca8e0',mid:'#415999',dark:'#17224a'});
- tube3([P(2+player.recoil*1.5,8,30+bob,4),P(11+player.recoil*1.5,9,25+bob,3.2),P(18+player.recoil*1.5,9,24+bob,2.8)],'#5b76b8','#1b2852','#a8c0ef');
+ const COAT='#d9d2df',COAT_HI='#eee9f1',COAT_MID='#c9c2d2',LINING='#443e58',GOLD='#cf9f3e',GOLD_D='#8f6926',GOLD_L='#f2d27c',DARK='#241f33',BOOT='#17141f',TROUSER='#252035',HAIR='#ebe6ee',SKIN='#d8b9a2',RED='#a6323b';
+ const J=(o)=>Object.assign({jit:.08,seam:.6},o||{});
+ // --- ноги и сапоги ---
+ for(let side of [-1,1]){
+  let sw=(side>0?step:-step)*5.5;
+  facetChain([Lr(-1,side*5.5,23+bob*.2,3.7),Lr(1+sw*.5,side*6.2,12.5+bob*.2,3.0),Lr(1.5+sw,side*6,4,2.7)],TROUSER,J({sides:6}));
+  facetPrism(P(0.2+sw,side*6,3.6),P(5.8+sw,side*6,3.0),3.0,2.3,BOOT,J({sides:6}));
+ }
+ // --- дальняя рука (слева) ---
+ let farSw=-step*4.5;
+ facetChain([Lr(-.5,-11,35.2+bob,3.9),Lr(2.6+farSw*.5,-13.8,28.4+bob*.5,3.3),Lr(8+farSw,-13.4,24.4+bob*.4,2.7)],COAT,J({sides:6}));
+ facetPrism(P(6.2+farSw,-13.5,26+bob*.4),P(8.6+farSw,-13.4,24.6+bob*.4),3.0,2.8,COAT_MID,J({sides:6}));
+ facetSphere(...P(10+farSw,-13.2,23.8+bob*.4),2.9,2.9,2.9,SKIN,{seg:7,rings:4,jit:.07});
+ // --- подкладка и полы пальто ---
+ let gap=.6,nSk=9;
+ let lv=[{z:22.4+bob,rx:9.0,ry:10.4,cx:0},{z:13.5+bob*.6,rx:12.4,ry:13.2,cx:-step*1.0},{z:4.5,rx:15.2,ry:15.4,cx:-step*2.0}];
+ let arc=(L,sc,a0,a1)=>{let arr=[];for(let i=0;i<nSk;i++){let a=a0+(a1-a0)*i/(nSk-1);arr.push(P(L.cx+Math.cos(a)*L.rx*sc,L.ry*sc*Math.sin(a),L.z))}return arr};
+ let outIn=[],inner=lv.map(L=>arc(L,.9,TAU-gap+.03,gap-.03));
+ tubeFaces(outIn,inner,LINING,{cull:true,jit:.08},false,false);drawFaces(outIn);
+ let outCo=[],outer=lv.map(L=>arc(L,1,gap,TAU-gap));
+ tubeFaces(outCo,outer,COAT,{cull:true,jit:.09},false,false);drawFaces(outCo);
+ // --- торс (пальто) ---
+ let outT=[],torso=[ringL(0,0,37+bob,8.3,12.2),ringL(.3,0,30.4+bob*.7,9.5,12.5),ringL(0,0,21.6+bob*.4,8.6,10.7)];
+ tubeFaces(outT,torso,COAT,{cull:true,jit:.09},true,false);drawFaces(outT);
+ // --- жилет ---
+ let outW=[],vest=[ringL(2.2,0,35.4+bob,7.2,7.4),ringL(2.8,0,30.4+bob*.7,8.2,7.9),ringL(2.2,0,22+bob*.4,7.5,7.0)];
+ tubeFaces(outW,vest,GOLD,{cull:true,jit:.12},true,false);drawFaces(outW);
+ facetChain([Lr(10.5,0,34.2+bob,0.7),Lr(11.1,0,29+bob*.7,0.75),Lr(10.4,0,22.6+bob*.4,0.65)],GOLD_D,{sides:4,jit:.06});
+ for(let i=0;i<3;i++)facetSphere(...P(11+bob*.02,i===1?0:0,31.6-i*3.3+bob*.5),1.05,1.05,1.05,'#f4d98a',{seg:5,rings:2,jit:.08,k:.12});
+ // --- ремень с пряжкой ---
+ let outB=[],belt=[ringL(0,0,23.2+bob*.4,9.1,11.2),ringL(0,0,20.6+bob*.4,9.3,11.4)];
+ tubeFaces(outB,belt,'#2a2438',{cull:true,jit:.07},false,false);drawFaces(outB);
+ facetSphere(...P(11.2,0,21.9+bob*.4),1.8,1.8,1.8,GOLD_L,{seg:4,rings:2,jit:.1});
+ // --- лацканы ---
+ for(let sd of [-1,1]){
+  let A=P(9.4,sd*10.2,37.4+bob),B=P(10.9,sd*1.5,36.1+bob),C=P(12.1,sd*1.2,28.8+bob*.7),D=P(9.4,sd*8.6,26.8+bob*.5),E=P(11.2,sd*8.9,33.2+bob);
+  facet([A,B,E],COAT_HI,J({alpha:1}));
+  facet([E,B,C],COAT_HI,J({}));
+  facet([A,E,D],COAT_MID,J({}));
+  facet([E,C,D],COAT_MID,J({}));
+ }
+ // --- красный платок ---
+ facetSphere(...P(9.8,0,36.3+bob),2.5,3.1,2.9,RED,{seg:7,rings:4,jit:.1});
+ facet([P(10.6,-2.3,35.7+bob),P(11.9,-1.2,30.7+bob*.7),P(11.2,0,35+bob)],'#8e2933',J({}));
+ facet([P(10.8,2.1,35.5+bob),P(12.1,1.6,31+bob*.7),P(11.2,0,35+bob)],RED,J({}));
+ facetSphere(...P(11.7,0,32.6+bob*.8),1.0,1.0,1.0,GOLD_L,{seg:4,rings:2,jit:.08});
+ // --- поднятый воротник ---
+ for(let sd of [-1,1]){
+  let L0=P(-1.5,sd*7.6,37+bob),L1=P(1.2,sd*11.2,38.4+bob),L2=P(.6,sd*10.4,45.6+bob),L3=P(-4,sd*8.2,47.6+bob),L4=P(-2,sd*5.8,42+bob);
+  facet([L0,L1,L2],COAT,J({}));
+  facet([L0,L2,L3],'#b3abc4',J({}));
+  facet([L0,L2,L4],'#8e86a0',J({}));
+ }
+ // --- волосы сзади ---
+ facetChain([Lr(-4.6,0,46.4+bob,3.5),Lr(-6.4,0,42.2+bob,3.1),Lr(-5.4,0,38.6+bob,1.9)],'#cfc8d8',J({sides:6}));
+ // --- шея и голова ---
+ facetPrism(P(.4,0,36.6+bob),P(1.4,0,41.6+bob),3.5,3.2,'#9b7a5e',J({sides:6}));
+ facetSphere(...P(1,0,45.6+bob),6.7,7.0,7.9,SKIN,{seg:9,rings:6,jit:.07});
+ // золотая челюсть-маска
+ facetSphere(...P(4.6,0,42.2+bob),5.4,6.0,4.7,'#c99a41',{seg:8,rings:4,jit:.1});
+ // рот и зубы
+ facet([P(9.5,-3.4,42.9+bob),P(10.25,0,43.4+bob),P(9.5,3.4,42.9+bob),P(9.0,2.6,41.4+bob),P(9.6,0,40.8+bob),P(9.0,-2.6,41.4+bob)],'#23161a',J({}));
+ for(let i=0;i<5;i++){
+  let y=(i-2)*1.28;
+  facet([P(10.15,y-.55,42.95+bob),P(10.35,y+.55,42.95+bob),P(10.28,y,41.95+bob)],'#f0e7cf',{seam:.3});
+  facet([P(9.95,y+.5,41.35+bob),P(9.95,y-.5,41.35+bob),P(10.1,y,42.35+bob)],'#d6c7a5',{seam:.3});
+ }
+ // нос
+ facetChain([Lr(8.4,0,46.2+bob,1.25),Lr(10.2,0,45.2+bob,1.0),Lr(10.1,0,44.4+bob,.6)],'#8a6647',J({sides:5}));
+ // глазницы и глаза
+ for(let sd of [-1,1]){
+  facetSphere(...P(7.7,sd*2.95,47.5+bob),1.7,1.85,1.5,'#1d1419',{seg:6,rings:3,jit:.08});
+  facetSphere(...P(8.85,sd*2.95,47.5+bob),.68,.78,.68,'#ffcf6a',{seg:5,rings:2,emissive:true,k:1.12});
+  facetChain([Lr(8.3,sd*4.8,49.3+bob,1.0),Lr(9.0,sd*1.2,49.05+bob,.65)],'#2c2020',J({sides:4}));
+ }
+ // белые пряди у лица
+ for(let sd of [-1,1])facetChain([Lr(-.5,sd*6.9,47.6+bob,3.1),Lr(-2.2,sd*8.4,42.6+bob,2.6),Lr(-1.6,sd*7.4,38.4+bob,1.6)],HAIR,J({sides:6}));
+ // усы
+ for(let sd of [-1,1]){
+  facetChain([Lr(9.5,sd*.6,44.5+bob,1.3),Lr(10.35,sd*4.8,44.15+bob,1.05),Lr(9.3,sd*9.2,45.5+bob,.82),Lr(7.2,sd*12.2,48.3+bob,.6),Lr(6.2,sd*12.8,51.2+bob,.32)],'#3a2a28',J({sides:5}));
+ }
+ // --- шляпа ---
+ let brim=[];
+ tubeFaces(brim,[ringPts(0,0,53.9+bob,15.6,15.8,10,TAU/20).map(p=>P(...p)),ringPts(0,0,52.2+bob,14.8,15.0,10,TAU/20).map(p=>P(...p))],'#2b2538',{cull:true,jit:.12},true,false);
+ drawFaces(brim);
+ let crown=[];
+ tubeFaces(crown,[ringPts(.4,-.2,72.4+bob,13.2,13.6,8,TAU/16).map(p=>P(...p)),ringPts(.9,-.15,64+bob,12.4,12.8,8,TAU/16).map(p=>P(...p)),ringPts(-.2,0,53.4+bob,10.2,10.6,8,TAU/16).map(p=>P(...p))],'#2f293e',{cull:true,jit:.13},true,false);
+ drawFaces(crown);
+ let band=[];
+ tubeFaces(band,[ringPts(-.1,0,57.2+bob,11.35,11.65,8,TAU/16).map(p=>P(...p)),ringPts(-.18,0,54.6+bob,10.9,11.2,8,TAU/16).map(p=>P(...p))],'#5a3c48',{cull:true,jit:.1},false,false);
+ drawFaces(band);
+ facetSphere(...P(11.35,0,55.8+bob),1.5,1.5,1.5,GOLD_L,{seg:4,rings:2,jit:.08});
+ // --- ближняя рука (справа) с револьвером ---
+ let gk=-player.recoil*2.4;
+ facetChain([Lr(-.5,11,35.2+bob,3.9),Lr(5.6,14.2,29.4+bob*.5,3.3),Lr(13.4+gk*.55,11.4,26.7+bob*.4,2.8)],COAT,J({sides:6}));
+ facetPrism(P(11.4+gk*.55,11.8,27.7+bob*.4),P(13.8+gk*.55,11.4,26.8+bob*.4),3.1,2.9,COAT_MID,J({sides:6}));
+ facetSphere(...P(16.2+gk,9.8,25.9+bob*.4),3.0,2.9,3.0,SKIN,{seg:7,rings:4,jit:.07});
  drawRevolver3D(P,bob,player.recoil,player.cylinder);
- if(roll){let [rx,ry]=proj(player.x,player.y,12);ctx.strokeStyle='rgba(175,205,255,.45)';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(rx,ry,24,11,player.angle,0,Math.PI*1.5);ctx.stroke()}
+ // --- дуга кувырка ---
+ if(roll){
+  let [rx,ry]=proj(player.x,player.y,12);
+  ctx.save();ctx.globalAlpha=.42;ctx.strokeStyle='#cfd8ff';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(rx,ry,24,11,player.angle,0,Math.PI*1.4);ctx.stroke();ctx.restore();
+ }
  ctx.globalAlpha=1;
 }
 function drawEnemy3D(e){
- let c=Math.cos(e.angle),s=Math.sin(e.angle),hit=e.hit>.15;
+ let c=Math.cos(e.angle),s=Math.sin(e.angle),hitK=e.hit*.36;
  const P=(dx,dy,z)=>[e.x+dx*c-dy*s,e.y+dx*s+dy*c,z];
- shadow3(e.x,e.y,e.r*1.15,e.r*.52,.5);
+ const Lr=(dx,dy,z,r)=>[...P(dx,dy,z),r];
+ const ringE=(cx,cy,z,rx,ry,n=8,rot=TAU/16)=>{let a=[];for(let i=0;i<n;i++){let t=rot+i*TAU/n;a.push(P(cx+Math.cos(t)*rx,cy+Math.sin(t)*ry,z))}return a};
+ const J=(o)=>Object.assign({jit:.1,seam:.6},o||{});
+ shadow3(e.x,e.y,e.r*1.35,e.r*.6,.42);
  if(e.type==='eye'){
-  let z=30+Math.sin(e.walk*1.6)*6,fl=Math.sin(e.walk*1.6)*10;
-  for(let side of [-1,1]){
-   poly3([P(-2,side*5,z),P(-8,side*14,z+fl*.5),P(-12,side*30,z+fl),P(4,side*23,z+fl*.7),P(10,side*8,z)],hit?'#e6e6ff':'#4d3c6b','#a795c8');
-   tube3([P(0,side*6,z,1.8),P(-5,side*18,z+fl*.6,1.2),P(-10,side*28,z+fl,0.6)],'#b8a6d8','#3e2d5c');
-    for(let i=0;i<4;i++)tube3([P(-2,side*5,z,2.6),P(-6,side*(11+i*5),z+Math.sin(e.walk+i)*6,1.7),P(-11,side*(17+i*6),z+8+Math.cos(e.walk+i)*5,0.7)],'#8b729f','#2b1d44','#c4a9d6')
+  let z=30+Math.sin(e.walk*1.6)*6,fl=Math.sin(e.walk*1.6)*9;
+  const MEMB='#665077',MEMB_D='#4b3b5e',MEMB_L='#816b95',BONE='#ddd3dc',RIB='#d3c8dc';
+  // крылья
+  for(let sd of [-1,1]){
+   let sh=P(-2,sd*4,z+2),el=P(-7,sd*15,z+4+fl*.4),tp=P(-16,sd*29,z+fl),tp2=P(-6,sd*30,z+fl*.8+3),bm=P(4,sd*13,z-2);
+   facet([sh,el,bm],MEMB,J({jit:.16,k:hitK}));
+   facet([el,tp,tp2],MEMB_D,J({jit:.16,k:hitK}));
+   facet([el,tp2,bm],MEMB_L,J({jit:.16,k:hitK}));
+   facetChain([Lr(-2,sd*4,z+2,2.3),Lr(-7,sd*15,z+4+fl*.4,1.7),Lr(-16,sd*29,z+fl,.6)],RIB,{sides:5,jit:.07,k:hitK});
+   facetChain([Lr(-7,sd*15,z+4+fl*.4,1.3),Lr(-6,sd*30,z+fl*.8+3,.55)],RIB,{sides:4,jit:.07,k:hitK});
   }
-  sphere3(...P(-2,0,z),e.r*.95,e.r*1.05,{hi:hit?'#ffffff':'#7c6898',mid:hit?'#e2e2ff':'#3d2d5c',dark:'#120c24',edge:'#9e8ab8'});
-  // вены на оболочке
-  ctx.strokeStyle='rgba(190,120,150,.42)';ctx.lineWidth=1;
-  let [vx,vy]=proj(...P(-3,0,z));
-  for(let i=0;i<5;i++){let a=i*1.25+e.phase;ctx.beginPath();ctx.moveTo(vx,vy);ctx.quadraticCurveTo(vx+Math.cos(a)*8,vy+Math.sin(a)*7,vx+Math.cos(a+1)*12,vy+Math.sin(a+1)*10);ctx.stroke()}
-  // живой глаз
-  sphere3(...P(4,0,z+2),8.5,7.2,{hi:'#ffffff',mid:'#ddd8ec',dark:'#5b5574',edge:'#eef0ff'});
-  let [ix,iy]=proj(...P(7,0,z+2));
-  let ig=ctx.createRadialGradient(ix-1,iy-1,1,ix,iy,5.5);ig.addColorStop(0,'#ff9bb0');ig.addColorStop(.5,'#c83a60');ig.addColorStop(1,'#470e28');
-  ctx.fillStyle=ig;ctx.beginPath();ctx.arc(ix,iy,5.2,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#08060f';ctx.beginPath();ctx.ellipse(ix+1,iy,1.9,4.2,0,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='rgba(255,255,255,.9)';ctx.beginPath();ctx.arc(ix-2,iy-2,1.3,0,Math.PI*2);ctx.fill();
-  poly3([P(2,-8,z+8),P(9,-4,z+9),P(10,-2,z+3),P(3,-6,z+1)],'#2a1d45','#8e7aab');
-  poly3([P(2,8,z+8),P(9,4,z+9),P(10,2,z+3),P(3,6,z+1)],'#2a1d45','#8e7aab');
-  tube3([P(-2,0,z-e.r*.8,1.6),P(-3,0,z-e.r*1.4,0.8)],'#b8a0c8','#3a2a56');
-  if(e.attack>0){let [ax,ay]=proj(...P(6,0,z));ctx.strokeStyle='rgba(255,120,150,'+e.attack+')';ctx.lineWidth=2;ctx.beginPath();ctx.ellipse(ax,ay,10+(1-e.attack)*22,7+(1-e.attack)*14,0,0,Math.PI*2);ctx.stroke()}
- }else if(e.type==='brute'){
-  let stomp=Math.abs(Math.sin(e.walk))*e.r*.13,swing=Math.sin(e.walk)*.4;
-  for(let side of [-1,1]){
-   let lf=side>0?stomp:-stomp;
-   tube3([P(-4,side*10,30,7),P(-2+lf,side*12,14,6),P(0+lf*1.4,side*13,2,5)],'#5c678a','#1a213c','#a4b3d8');
-   poly3([P(-4,side*13,14),P(4+lf,side*13,14),P(5+lf,side*13,4),P(-5,side*13,4)],'#3a4668','#93a5cf');
-  }
-  poly3([P(-14,-17,46),P(12,-14,48),P(14,-9,24),P(-12,-12,22)],'#4a5578','#b6c4e6');
-  poly3([P(-14,17,46),P(12,14,48),P(14,9,24),P(-12,12,22)],'#2b3454','#8ea0ca');
-  poly3([P(12,-14,48),P(12,14,48),P(14,9,24),P(14,-9,24)],hit?'#f0f0ff':'#59668c','#c9d6f5');
-  // рёбра и светящееся ядро
-  ctx.strokeStyle='rgba(215,225,250,.55)';ctx.lineWidth=2;
-  for(let i=0;i<4;i++){let z=27+i*5;let [a,b]=proj(...P(14,-8+i,z)),[c2,d2]=proj(...P(14,8-i,z));ctx.beginPath();ctx.moveTo(a,b);ctx.quadraticCurveTo((a+c2)/2+5,(b+d2)/2+3,c2,d2);ctx.stroke()}
-  let core=ctx.createRadialGradient(...proj(...P(15,0,36)),1,...proj(...P(15,0,36)),9);
-  core.addColorStop(0,'#ffd8e4');core.addColorStop(.45,'#e0557c');core.addColorStop(1,'rgba(120,20,50,0)');
-  ctx.fillStyle=core;ctx.beginPath();ctx.arc(proj(...P(15,0,36))[0],proj(...P(15,0,36))[1],9,0,Math.PI*2);ctx.fill();
-  for(let side of [-1,1]){
-   let arm=swing*(side>0?1:-1)+(side>0?e.attack:-e.attack)*.5;
-   poly3([P(-3,side*18,52),P(6,side*22,54),P(2,side*27,42),P(-8,side*22,40)],'#3d496d','#a3b4dc');
-   poly3([P(2,side*22,42),P(8,side*24,44),P(10+arm*8,side*26,22),P(3+arm*8,side*24,20)],'#4d5a80','#bccbeb');
-   sphere3(...P(8+arm*10,side*25,20),8,8,{hi:'#c8d4ee',mid:'#5d6a90',dark:'#1b2340',edge:'#dce5f8'});
-   for(let k=-1;k<=1;k++)poly3([P(12+arm*10,side*25+k*4,22),P(18+arm*10,side*25+k*5,16),P(13+arm*10,side*25+k*3,17)],'#e4eaf8','#ffffff');
-   poly3([P(-5,side*20,52),P(-8,side*23,66),P(0,side*22,54)],'#9aabc9','#eef4ff');
-  }
-  sphere3(...P(2,0,56),11,10,{hi:'#cbd6f0',mid:'#6e7c9f',dark:'#1b213a',edge:'#dde7fa'});
-  for(let side of [-1,1])poly3([P(-3,side*8,60),P(-10,side*17,76),P(2,side*11,62)],'#9aa8c8','#e6eefc');
-  let [h1x,h1y]=proj(...P(11,-4,57)),[h2x,h2y]=proj(...P(11,4,57));
-  ctx.fillStyle='#060812';ctx.beginPath();ctx.ellipse(h1x,h1y,3,2.5,0,0,Math.PI*2);ctx.ellipse(h2x,h2y,3,2.5,0,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#ff5c7a';ctx.shadowBlur=8;ctx.shadowColor='#ff3c62';ctx.beginPath();ctx.arc(h1x,h1y,1.2,0,Math.PI*2);ctx.arc(h2x,h2y,1.2,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0;
-  poly3([P(10,-6,48),P(15,-4,44),P(15,4,44),P(10,6,48)],'#121626','#c8d4ee');
-  for(let i=-2;i<=2;i++)poly3([P(13,i*2.2,46),P(14,i*2.2,41),P(15,i*2.2+1,46)],'#eef4ff','#ffffff');
- }else{
-  let bounce=Math.abs(Math.sin(e.walk))*e.r*.17;
+  // щупальца снизу
   for(let i=0;i<5;i++){
-   let sx=6-i*7,r=8-i*.9,z=13+bounce+Math.sin(e.walk-i*.6)*2.5;
-   sphere3(...P(sx,0,z),r,r*.85,{hi:hit?'#ffffff':'#8da0c8',mid:hit?'#dce4ff':'#42537c',dark:'#121a34',edge:'#9fb3de'});
-   poly3([P(sx,-r*.45,z+r*.72),P(sx+2,0,z+r*1.25),P(sx,r*.45,z+r*.72)],'#7d90bc','#dbe6ff');
+   let ty=(i-2)*4.4,tw=Math.sin(e.walk*1.3+i*1.7)*4.2;
+   facetChain([Lr(-3,ty,z-9,2.1),Lr(-4+tw*.5,ty,z-18,1.55),Lr(-6+tw,ty*1.2,z-26,1.0),Lr(-8+tw*1.3,ty*1.35,z-33,.32)],i%2?'#a695b6':'#bfb0ca',{sides:5,jit:.1,k:hitK});
   }
-  for(let side of [-1,1])for(let i=0;i<3;i++){
-   let ph=e.walk+i*2.1+(side>0?0:Math.PI),lift=Math.sin(ph)*5;
-   tube3([P(0-i*6,side*6,12+bounce,2.6),P(-i*6+Math.cos(ph)*5,side*16,10+Math.max(0,lift),1.8),P(-i*6+Math.cos(ph)*7,side*20,2,0.9)],'#a8b9df','#202b4d','#dbe6ff');
+  // хвост-жало
+  facetPrism(P(-4,0,z-10),P(-9,0,z-22),2.4,0.15,'#8f7ba4',{sides:5,jit:.09,k:hitK});
+  // тело-яблоко
+  facetSphere(...P(-2,0,z),13.2,12.4,12.8,'#cdbfd5',{seg:10,rings:6,jit:.11,k:hitK});
+  // золотая радужка (диск из треугольников)
+  let outI=[],cxI=10.5,czI=z+1,rI=6.9;
+  for(let i=0;i<10;i++){
+   let a0=i*TAU/10,a1=(i+1)*TAU/10;
+   let p0=P(8.4,Math.cos(a0)*rI,czI+Math.sin(a0)*rI),p1=P(8.4,Math.cos(a1)*rI,czI+Math.sin(a1)*rI),ctr=P(cxI,0,czI);
+   addFace(outI,[ctr,p0,p1],i%2?'#d99a38':'#c2832a',{jit:.12,k:hitK});
   }
-  sphere3(...P(10,0,14+bounce),9,8,{hi:'#a8bce2',mid:'#4a5e8a',dark:'#141d38',edge:'#c5d5f2'});
-  for(let side of [-1,1])tube3([P(16,side*4,13+bounce,2.5),P(23,side*7,9+bounce,1.2),P(26,side*2,12+bounce,0.6)],'#dce5f7','#3a4a72','#eef4ff');
-  for(let k=-1;k<=1;k++){let [ex,ey]=proj(...P(13,k*3.5,18+bounce));ctx.fillStyle=k===0?'#ff6b8a':'#b9d4ff';ctx.shadowBlur=6;ctx.shadowColor=k===0?'#ff4568':'#8cb8ff';ctx.beginPath();ctx.arc(ex,ey,k===0?2.4:1.6,0,Math.PI*2);ctx.fill();ctx.shadowBlur=0}
-  tube3([P(-22,0,13+bounce,3),P(-29,0,18+bounce,1.2)],'#8ea2cc','#1a2340');
-  poly3([P(-29,-3,18+bounce),P(-36,0,22+bounce),P(-29,3,18+bounce)],'#dce6ff','#ffffff');
+  drawFaces(outI);
+  facetSphere(...P(11.4,0,czI),1.15,1.9,4.7,'#140e18',{seg:6,rings:4,jit:.06,k:hitK});
+  facetSphere(...P(11.9,1.9,czI+3.5),.7,.75,.7,'#fff6e0',{seg:5,rings:2,emissive:true,k:1.1});
+  // веки-пластины
+  facetChain([Lr(4.5,-8.5,czI+7.8,1.5),Lr(8.2,0,czI+10.0,2.0),Lr(4.5,8.5,czI+7.8,1.5)],BONE,{sides:5,jit:.08,k:hitK});
+  facetChain([Lr(4.5,-8.2,czI-7.4,1.4),Lr(8.0,0,czI-9.6,1.9),Lr(4.5,8.2,czI-7.4,1.4)],'#b8a9c4',{sides:5,jit:.08,k:hitK});
+  // зубы-клыки по кругу
+  for(let i=0;i<10;i++){
+   let a=i*TAU/10+.31,cy2=Math.cos(a)*10.4,cz2=Math.sin(a)*10.4;
+   facetPrism(P(3.4,cy2,czI+cz2),P(9.6,Math.cos(a)*12.2,czI+Math.sin(a)*12.2),1.05,0.15,BONE,{sides:4,jit:.08,k:hitK,caps:true});
+  }
+  if(e.attack>0){
+   let [ax,ay]=proj(...P(6,0,z+1));
+   ctx.save();ctx.globalAlpha=e.attack*.85;ctx.strokeStyle='#ff8c6e';ctx.lineWidth=2.4;ctx.beginPath();
+   let rad=16+(1-e.attack)*15;
+   for(let i=0;i<12;i++){let a=i*TAU/12,px=ax+Math.cos(a)*rad,py=ay+Math.sin(a)*rad*.8;if(i)ctx.lineTo(px,py);else ctx.moveTo(px,py)}ctx.closePath();ctx.stroke();ctx.restore();
+  }
+ }else if(e.type==='brute'){
+  let stomp=Math.abs(Math.sin(e.walk))*e.r*.13,swing=Math.sin(e.walk)*.42;
+  const STEEL='#73768a',STEEL_D='#4a4c60',STEEL_L='#9a9db2',BONE='#ddd5c6',DARK='#2a2430',GOLDC='#e8b24c';
+  // ноги
+  for(let sd of [-1,1]){
+   let lf=sd>0?stomp:-stomp;
+   facetChain([Lr(-4,sd*10,30+lf*.6,6.6),Lr(-2+lf,sd*12,15+lf*.4,5.5),Lr(lf*1.2,sd*12.5,4,4.9)],STEEL_D,{sides:6,jit:.11,k:hitK});
+   facetSphere(...P(-1+lf*.8,sd*12.2,15+lf*.4),5.8,5.4,5.4,STEEL,{seg:7,rings:4,jit:.11,k:hitK});
+   facetPrism(P(-2+lf*1.2,sd*12.5,3.2),P(6+lf*1.2,sd*12.5,3.0),5.8,4.6,'#3b3c4e',{sides:6,jit:.09,k:hitK});
+   for(let t=-1;t<=1;t++)facetPrism(P(5+lf*1.2,sd*12.5+t*2.7,4.4),P(11.6+lf*1.2,sd*12.5+t*3.3,2.0),1.5,0.25,BONE,{sides:4,jit:.06,k:hitK,caps:true});
+  }
+  // таз
+  facetSphere(...P(-1,0,26.5),10,16,8,'#55576c',{seg:8,rings:4,jit:.09,k:hitK});
+  // торс-броня
+  let outT=[];tubeFaces(outT,[ringE(0,0,52.6,10,18.4),ringE(1,0,43,12.6,20),ringE(0,0,31,10,15.4)],STEEL_D,{cull:true,jit:.11,k:hitK},true,false);drawFaces(outT);
+  let outA=[];tubeFaces(outA,[ringE(.6,0,50.2,12.2,19),ringE(2,0,42.6,14.4,21),ringE(.4,0,34.4,11.8,16.4)],STEEL,{cull:true,jit:.13,k:hitK},true,false);drawFaces(outA);
+  // рёбра
+  for(let i=0;i<4;i++){
+   let z=36.4+i*3.6;
+   facetChain([Lr(15.4,-11+i*1.1,z,1.55),Lr(18.2,-4+i*.4,z+.7,1.75),Lr(19.2,0,z+1.0,1.85),Lr(18.2,4-i*.4,z+.7,1.75),Lr(15.4,11-i*1.1,z,1.55)],'#8c90a6',{sides:4,jit:.08,k:hitK});
+  }
+  // тёмная глазница ядра и золотое ядро
+  facetSphere(...P(15.4,0,42.6),4.8,5.9,6.4,DARK,{seg:8,rings:4,jit:.07,k:hitK});
+  facetSphere(...P(17.2,0,42.6),4.0,4.5,5.0,GOLDC,{seg:6,rings:4,jit:.14,emissive:true,k:1+.06*hitK/0.36});
+  let [gx,gy]=proj(...P(19,0,42.6));ctx.save();ctx.globalAlpha=.38;let gg=ctx.createRadialGradient(gx,gy,1,gx,gy,26);gg.addColorStop(0,'rgba(255,210,120,.75)');gg.addColorStop(1,'rgba(255,180,70,0)');ctx.fillStyle=gg;ctx.fillRect(gx-28,gy-28,56,56);ctx.restore();
+  // руки
+  for(let sd of [-1,1]){
+   let arm=swing*(sd>0?1:-1)+(sd>0?e.attack:-e.attack)*.55;
+   let fx=14+arm*10,fz=18+Math.abs(arm)*1.5*(sd>0?1:1.6);
+   facetChain([Lr(-1,sd*21,49,6.9),Lr(4+arm*4,sd*25.4,36.6,6.4),Lr(10+arm*8,sd*26,24.6+arm*2,5.3)],STEEL,{sides:6,jit:.11,k:hitK});
+   facetPrism(P(8.2+arm*8,sd*26.1,27.4+arm*2),P(12.2+arm*8,sd*26.1,21.6+arm*2),5.7,5.1,STEEL_L,{sides:6,jit:.1,k:hitK});
+   facetSphere(...P(fx,sd*26,fz),6.5,6.3,6.3,'#6a6d82',{seg:8,rings:5,jit:.12,k:hitK});
+   for(let t=-1;t<=1;t++)facetPrism(P(fx+4,sd*26+t*2.8,fz+1.8),P(fx+9.8,sd*26+t*3.4,fz-.2),1.35,0.22,BONE,{sides:4,jit:.05,k:hitK,caps:true});
+  }
+  // наплечники и шипы
+  for(let sd of [-1,1]){
+   facetSphere(...P(-1,sd*22,52.5),9.4,8.8,9.2,STEEL_L,{seg:8,rings:5,jit:.12,k:hitK});
+   facetPrism(P(-1,sd*22,59),P(-2.5,sd*27,70.5),2.5,0.2,BONE,{sides:5,jit:.06,k:hitK,caps:true});
+   facetPrism(P(2,sd*23,57.5),P(3.5,sd*29.5,65.5),1.9,0.2,BONE,{sides:5,jit:.06,k:hitK,caps:true});
+   facetPrism(P(-5,sd*21,57),P(-9.5,sd*25,66),1.8,0.2,BONE,{sides:5,jit:.06,k:hitK,caps:true});
+  }
+  // шея и голова-череп
+  facetPrism(P(0,0,51.6),P(2,0,56.5),5.2,4.7,STEEL_D,{sides:6,jit:.09,k:hitK});
+  facetSphere(...P(3,0,59),7.8,8.6,8.4,'#8b8da0',{seg:8,rings:5,jit:.11,k:hitK});
+  facetChain([Lr(8.7,-6.4,61.4,1.5),Lr(10.4,0,62.2,1.9),Lr(8.7,6.4,61.4,1.5)],'#3f3d4e',{sides:5,jit:.07,k:hitK});
+  for(let sd of [-1,1]){
+   facetSphere(...P(9.4,sd*3.4,59.4),2.1,2.3,1.9,'#15121c',{seg:6,rings:3,jit:.06,k:hitK});
+   facetSphere(...P(10.9,sd*3.4,59.4),.78,.85,.78,'#ffb347',{seg:5,rings:2,emissive:true,k:1.25});
+  }
+  facet([P(11.2,0,58.3),P(10.2,-1.5,56.6),P(10.2,1.5,56.6)],'#2a1d26',{seam:.3});
+  facetSphere(...P(8.2,0,53.2),4.4,6.2,3.2,'#7d7f94',{seg:8,rings:4,jit:.1,k:hitK});
+  facet([P(11.9,-4.0,54.5),P(12.9,0,55.0),P(11.9,4.0,54.5),P(11.8,3.3,52.6),P(12.5,0,52.0),P(11.8,-3.3,52.6)],'#1c141d',J({k:hitK}));
+  for(let i=-2;i<=2;i++){
+   facetPrism(P(12.4,i*1.45,54.6),P(13.3,i*1.45+0.2,51.9),.8,.15,BONE,{sides:4,jit:.05,k:hitK,caps:true});
+   facetPrism(P(12.2,i*1.45+.7,52.2),P(12.9,i*1.45+.8,54.9),.7,.15,'#c9c0af',{sides:4,jit:.05,k:hitK,caps:true});
+  }
+  // рога
+  for(let sd of [-1,1]){
+   facetChain([Lr(2,sd*5.6,65.4,2.9),Lr(-1,sd*10.4,71.2,2.1),Lr(-4,sd*13.4,78.4,1.35),Lr(-5.4,sd*14.2,86,.18)],BONE,{sides:5,jit:.08,k:hitK});
+  }
+ }else{
+  let hitK2=hitK,bounce=Math.abs(Math.sin(e.walk))*e.r*.16;
+  const BONE='#e2d8c8',CHIT='#b8a7c8';
+  // лапы
+  for(let sd of [-1,1])for(let i=0;i<4;i++){
+   let ph=e.walk+i*1.9+(sd>0?0:Math.PI),lift=Math.sin(ph)*4.6,bx=6-i*8,bz=12.5+bounce+Math.sin(e.walk-i*.6)*1.6;
+   facetChain([Lr(bx,sd*6,bz,2.5),Lr(bx+Math.cos(ph)*4,sd*14,11+Math.max(0,lift)*.3,1.85),Lr(bx+Math.cos(ph)*6,sd*20,1.6+Math.max(0,lift),.45)],i%2?'#c5b8d4':'#d2c7de',{sides:5,jit:.08,k:hitK2});
+  }
+  // хвост-жало
+  facetChain([Lr(-22,0,13+bounce,3.1),Lr(-29,0,17+bounce,1.9),Lr(-35.5,0,22+bounce,.22)],'#6e5a86',{sides:5,jit:.09,k:hitK2});
+  // сегменты тела от хвоста к голове
+  for(let i=4;i>=0;i--){
+   let sx=6-i*7,r=7.9-i*.85,z=14+bounce+Math.sin(e.walk-i*.6)*2.3;
+   let segCol=i===0?'#6b5a84':(i%2?'#53456b':'#5f5079');
+   facetSphere(...P(sx,0,z),r,r*.94,r*.86,segCol,{seg:8,rings:5,jit:.12,k:hitK2});
+   facetSphere(...P(sx-.5,0,z+r*.72),r*.62,r*.43,r*.36,CHIT,{seg:6,rings:3,jit:.1,k:hitK2});
+   facetPrism(P(sx-.5,0,z+r*.86),P(sx-1.5,0,z+r*1.58),1.55,.14,i===0?'#e7dccb':'#a795bd',{sides:4,jit:.06,k:hitK2,caps:true});
+  }
+  let hz=14+bounce,hx=6;
+  // глаза-гроздь
+  for(let j=-1;j<=1;j++){
+   let ey=j*3.0,ez=hz+2.2-Math.abs(j)*.7;
+   facetSphere(...P(hx+6.4,ey,ez),1.75,1.8,1.7,'#1a1222',{seg:6,rings:3,jit:.06,k:hitK2});
+   facetSphere(...P(hx+7.6,ey,ez),j===0?1.15:.9,j===0?1.25:1.0,j===0?1.15:.9,'#ffaf45',{seg:5,rings:3,emissive:true,k:1.2});
+  }
+  // пасть
+  facet([P(hx+7.8,-4.2,hz-1.2),P(hx+8.6,0,hz+.3),P(hx+7.8,4.2,hz-1.2),P(hx+7.0,2.2,hz-3.4),P(hx+7.4,0,hz-4.1),P(hx+7.0,-2.2,hz-3.4)],'#241826',J({k:hitK2}));
+  for(let j=-1;j<=1;j++)facetPrism(P(hx+8.0,j*1.5,hz-.2),P(hx+8.6,j*1.5+.1,hz-2.8),.7,.12,BONE,{sides:4,jit:.05,k:hitK2,caps:true});
+  // жвала-клешни
+  for(let sd of [-1,1])facetChain([Lr(hx+5.2,sd*5.6,hz-1.4,2.1),Lr(hx+9.8,sd*7.6,hz-1.0,1.55),Lr(hx+13.4,sd*4.6,hz+1.0,.95),Lr(hx+14.6,sd*1.7,hz+2.4,.18)],BONE,{sides:5,jit:.08,k:hitK2});
+  // усики
+  for(let sd of [-1,1]){
+   let aw=Math.sin(e.walk+sd)*2.2;
+   facetChain([Lr(hx+1,sd*2.6,hz+6.3,1.15),Lr(hx+4.5+aw,sd*5.2,hz+11.8,.85),Lr(hx+8.2+aw*1.6,sd*7.0,hz+15.4,.2)],'#cdbfd8',{sides:4,jit:.07,k:hitK2});
+  }
  }
- if(e.hp<e.maxHp){let [bx,by]=proj(e.x,e.y,e.type==='brute'?84:e.type==='eye'?58:38);ctx.fillStyle='#090e24';ctx.fillRect(bx-e.r,by,e.r*2,4);ctx.fillStyle='#e4ecff';ctx.fillRect(bx-e.r,by,e.r*2*Math.max(0,e.hp/e.maxHp),4)}
+ if(e.hp<e.maxHp){
+  let hy=e.type==='brute'?100:e.type==='eye'?62:44,[bx,by]=proj(e.x,e.y,hy);
+  ctx.fillStyle='#090e24';ctx.fillRect(bx-e.r,by,e.r*2,4);ctx.fillStyle='#e8b24c';ctx.fillRect(bx-e.r,by,e.r*2*Math.max(0,e.hp/e.maxHp),4);
+ }
  ctx.globalAlpha=1;
 }
 function drawScene3D(){
@@ -676,13 +978,37 @@ function drawStylePreview(r,id){
    ctx.fillRect(cx+x*s-4,cy+y*s-4,s-1,s-1);
   }
  }else if(id==='3d'){
-  let cx0=cx-2,cy0=cy+2,u=22;
-  ctx.fillStyle='rgba(4,8,22,.6)';ctx.beginPath();ctx.ellipse(cx0+6,cy0+18,30,10,0,0,Math.PI*2);ctx.fill();
-  poly3([[cx0-u,cy0-u,0],[cx0+u,cy0-u,0],[cx0+u,cy0+u,0],[cx0-u,cy0+u,0]],'#0e1738','#3a4e86');
-  box3(cx0,cy0,34,34,28,'#7d9be0','#3a549c','#1c2d62','#cfe0ff');
-  sphere3(cx0-2,cy0-4,34,11,10,{hi:'#eef4ff',mid:'#8fb4ff',dark:'#25356b'});
-  ctx.fillStyle='#0a0d20';ctx.beginPath();ctx.ellipse(cx0-3,cy0-5,4,6,0,0,Math.PI*2);ctx.fill();
-  ctx.fillStyle='#ff5a78';ctx.beginPath();ctx.arc(cx0-1,cy0-7,1.8,0,Math.PI*2);ctx.fill();
+  ctx.save();
+  ctx.fillStyle='rgba(3,6,18,.5)';ctx.beginPath();ctx.roundRect(r.x+6,r.y+10,r.w-12,r.h-70,3);ctx.fill();
+  ctx.fillStyle='rgba(2,4,12,.5)';ctx.beginPath();ctx.ellipse(cx+3,cy+32,22,6,0,0,Math.PI*2);ctx.fill();
+  let RS=(sx,sy,z,rx,ry,n,rot)=>{let a=[];for(let i=0;i<n;i++){let t=rot+i*TAU/n;a.push([sx+z*P3SX+Math.cos(t)*rx,sy+z*P3SY+Math.sin(t)*ry,z])}return a};
+  let SP=(sx,sy,z)=>[sx+z*P3SX,sy+z*P3SY,z];
+  // пальто
+  let oc=[];tubeFaces(oc,[RS(cx,cy+15,10,15.5,7,8,TAU/16),RS(cx,cy+22,2,13.6,8.2,8,TAU/16),RS(cx,cy+29,-8,11.6,8.6,8,TAU/16)],'#d9d2df',{cull:true,jit:.13},true,true);drawFaces(oc);
+  // жилет и платок
+  let ov=[];tubeFaces(ov,[RS(cx+5.5,cy+20,6,5.4,4.0,8,TAU/16),RS(cx+5.5,cy+28,-5,5.6,4.6,8,TAU/16)],'#cf9f3e',{cull:true,jit:.14},true,true);drawFaces(ov);
+  facetSphere(...SP(cx+3,cy+14,11),3.1,2.6,2.8,'#a6323b',{seg:6,rings:3,jit:.1});
+  // волосы, голова, золотая маска
+  facetSphere(...SP(cx-6.4,cy+6,14),3.2,3.6,4.6,'#e6e0ea',{seg:6,rings:3,jit:.1});
+  facetSphere(...SP(cx+6.4,cy+6,14),3.2,3.6,4.6,'#e6e0ea',{seg:6,rings:3,jit:.1});
+  facetSphere(...SP(cx,cy+3,20),7.4,6.4,7.8,'#d8b9a2',{seg:8,rings:5,jit:.1});
+  facetSphere(...SP(cx+1.6,cy+8.4,16),5.7,5.4,4.5,'#c99a41',{seg:7,rings:4,jit:.12});
+  // глаза, рот и усы
+  ctx.fillStyle='#1d1419';ctx.beginPath();ctx.ellipse(cx-2.6,cy+1.2,1.7,1.2,0,0,Math.PI*2);ctx.ellipse(cx+3.4,cy+1.2,1.7,1.2,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#ffcf6a';ctx.beginPath();ctx.arc(cx-2.2,cy+1.2,.7,0,Math.PI*2);ctx.arc(cx+3.8,cy+1.2,.7,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#2a1a19';ctx.beginPath();ctx.ellipse(cx+1.8,cy+7.6,2.8,1.2,0,0,Math.PI*2);ctx.fill();
+  ctx.fillStyle='#efe4c8';for(let i=-1;i<=1;i++)ctx.fillRect(cx+1.8+i*1.5-.45,cy+6.7,.9,1.8);
+  ctx.strokeStyle='#3a2a28';ctx.lineWidth=1.7;ctx.lineCap='round';
+  ctx.beginPath();ctx.moveTo(cx+0.2,cy+8.2);ctx.quadraticCurveTo(cx-6.5,cy+7.4,cx-10.2,cy+3.2);ctx.moveTo(cx+3.2,cy+8.2);ctx.quadraticCurveTo(cx+7.6,cy+7.4,cx+11.2,cy+3.2);ctx.stroke();
+  // шляпа
+  let oh=[];
+  tubeFaces(oh,[RS(cx,cy-2.4,27,16.2,5.8,10,TAU/20),RS(cx,cy-1.2,24.4,15.4,5.4,10,TAU/20)],'#2b2538',{cull:true,jit:.14},true,false);
+  tubeFaces(oh,[RS(cx+2,cy-23,44,11.2,4.6,8,TAU/16),RS(cx+1,cy-13,34,10.4,4.5,8,TAU/16),RS(cx,cy-3.2,26.4,9.2,4.2,8,TAU/16)],'#2f293e',{cull:true,jit:.15},true,false);
+  drawFaces(oh);
+  facetSphere(...SP(cx,cy-3.6,26),2.6,1.8,2.4,'#5a3c48',{seg:6,rings:2,jit:.1});
+  facetSphere(...SP(cx+5.5,cy+23,2),1.0,1.0,1.0,'#f2d27c',{seg:4,rings:2,jit:.08});
+  facetSphere(...SP(cx+5.5,cy+27,-4),1.0,1.0,1.0,'#f2d27c',{seg:4,rings:2,jit:.08});
+  ctx.restore();
  }else{
   let g=ctx.createRadialGradient(cx,cy,4,cx,cy,40);g.addColorStop(0,'#4a6fd0');g.addColorStop(1,'#09123a');
   ctx.fillStyle=g;ctx.fillRect(cx-34,cy-28,68,56);ctx.strokeStyle='#c8d8ff';ctx.lineWidth=2;ctx.strokeRect(cx-34,cy-28,68,56);
