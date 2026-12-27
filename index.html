@@ -42,10 +42,11 @@ const roomTemplates=[
  {name:'barricade',blocks:[{x:.36,y:.5,w:150,h:24},{x:.64,y:.5,w:150,h:24}]}
 ];
 let rooms=new Map(),roomGrid={x:0,y:0},transitionCd=0;
+const WALL=18,DOOR_GAP=58,ENTER_PAD=32;
 const roomKey=(x,y)=>x+','+y;
 function makeRoom(x,y,start=false){
  let template=start?ROOM_TEMPLATE:roomTemplates[Math.floor(Math.random()*roomTemplates.length)];
- let room={x,y,template,visited:start,cleared:start,doors:{left:false,right:false,up:false,down:false}};
+ let room={x,y,template,visited:start,cleared:start,spawnTotal:0,spawnRemaining:0,spawned:0,doors:{left:false,right:false,up:false,down:false}};
  rooms.set(roomKey(x,y),room);return room;
 }
 function ensureRoomDoors(room){
@@ -60,11 +61,12 @@ function enterRoom(dx,dy){
  let room=rooms.get(roomKey(nextX,nextY));
  if(!room)room=makeRoom(nextX,nextY,false);
  roomGrid.x=nextX;roomGrid.y=nextY;ensureRoomDoors(room);syncAdjacentDoors(room);
- let opposite={x:dx===-1?W-54:dx===1?54:W/2,y:dy===-1?H-54:dy===1?54:H/2};
+ let opposite={x:dx===-1?W-WALL-ENTER_PAD:dx===1?WALL+ENTER_PAD:W/2,y:dy===-1?H-WALL-ENTER_PAD:dy===1?WALL+ENTER_PAD:H/2};
  player.x=opposite.x;player.y=opposite.y;
  enemies=[];bullets=[];ebullets=[];pickups=[];
- if(!room.visited){room.visited=true;room.cleared=false;spawnTimer=.6}else if(!room.cleared){spawnTimer=.8}
- transitionCd=.8;
+ if(!room.visited){room.visited=true;room.cleared=false;room.spawnTotal=5+Math.min(5,Math.floor((wave-1)/2));room.spawnRemaining=room.spawnTotal;room.spawned=0}
+ spawnTimer=room.cleared?10:.55;
+  transitionCd=.8;
 }
 function syncAdjacentDoors(room){for(let [dx,dy,side,other] of [[-1,0,'left','right'],[1,0,'right','left'],[0,-1,'up','down'],[0,1,'down','up']]){let n=rooms.get(roomKey(room.x+dx,room.y+dy));if(n){room.doors[side]=true;n.doors[other]=true}}}
 function reset(){score=0;wave=1;kills=0;level=1;xp=0;xpNeed=10;player.x=W/2;player.y=H/2;player.hp=player.maxHp=100;player.speed=230;player.fireRate=.19;player.damage=20;player.spread=0;player.mult=1;player.pierce=0;player.inv=0;player.roll=0;player.rollCd=0;enemies=[];bullets=[];ebullets=[];particles=[];pickups=[];texts=[];timer=0;spawnTimer=.8;shake=0;flash=0;rooms=new Map();roomGrid={x:0,y:0};transitionCd=0;let start=makeRoom(0,0,true);ensureRoomDoors(start);syncAdjacentDoors(start)}
@@ -83,10 +85,17 @@ const upgrades=[
 let choices=[];function levelUp(){state='upgrade';choices=[];let pool=[...upgrades];for(let i=0;i<3;i++){let n=Math.floor(Math.random()*pool.length);choices.push(pool[n]);pool.splice(n,1)}}
 function chooseUpgrade(i){if(i<0||i>2)return;choices[i].fn();level++;xp-=xpNeed;xpNeed=10+level*5;state='play'}
 function spawnEnemy(){
- let side=Math.floor(Math.random()*4),x,y;if(side===0){x=rand(0,W);y=-30}else if(side===1){x=W+30;y=rand(0,H)}else if(side===2){x=rand(0,W);y=H+30}else{x=-30;y=rand(0,H)}
+ let room=currentRoom();if(room.cleared||room.spawnRemaining<=0)return false;
+ let x=0,y=0,valid=false;
+ for(let attempt=0;attempt<80&&!valid;attempt++){
+  x=rand(48,W-48);y=rand(48,H-48);valid=Math.hypot(x-player.x,y-player.y)>=150;
+  for(let b of room.template.blocks){let bx=b.x*W,by=b.y*H,pad=34;if(x>bx-b.w/2-pad&&x<bx+b.w/2+pad&&y>by-b.h/2-pad&&y<by+b.h/2+pad){valid=false;break}}
+ }
+ if(!valid)return false;
  let r=Math.random(),type=r<.68?'grub':r<.88?'eye':'brute';
  let hp=type==='brute'?55+wave*7:type==='eye'?22+wave*3:30+wave*4;
  enemies.push({x,y,r:type==='brute'?21:type==='eye'?12:15,hp,maxHp:hp,type,speed:type==='eye'?82+wave*3:type==='brute'?40+wave*2:65+wave*3,angle:0,fire:rand(.5,2),hit:0,phase:rand(0,Math.PI*2),variant:Math.random()<.5?'A':'B'});
+ room.spawnRemaining--;room.spawned++;return true;
 }
 function burst(x,y,n,color='#aebfff',speed=180){for(let i=0;i<n;i++){let a=rand(0,Math.PI*2),s=rand(speed*.25,speed);particles.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.25,.7),max:.7,color,size:rand(1,3)})}}
 function hitPlayer(d){if(player.inv>0)return;player.inv=.55;player.hp-=d;shake=12;flash=.35;burst(player.x,player.y,12,'#8db2ff',140);if(player.hp<=0){state='gameover';burst(player.x,player.y,35,'#ecf3ff',260)}}
@@ -95,11 +104,11 @@ function update(dt){
  timer+=dt;shake*=.85;flash*=.9;player.inv=Math.max(0,player.inv-dt);player.rollCd=Math.max(0,player.rollCd-dt);
  let dx=(keys.KeyD||keys.ArrowRight?1:0)-(keys.KeyA||keys.ArrowLeft?1:0)+touch.moveX,dy=(keys.KeyS||keys.ArrowDown?1:0)-(keys.KeyW||keys.ArrowUp?1:0)+touch.moveY;let l=Math.hypot(dx,dy)||1;
  if((keys.ShiftLeft||keys.ShiftRight||keys.KeyC)&&player.rollCd<=0&&player.roll<=0){let lx=dx/l,ly=dy/l;if(dx===0&&dy===0){lx=Math.cos(player.angle);ly=Math.sin(player.angle)}player.roll=.38;player.rollCd=.8;player.rollDx=lx;player.rollDy=ly;player.inv=.38;burst(player.x,player.y,10,'#b7caff',130)}
- if(player.roll>0){player.roll-=dt;player.x=clamp(player.x+player.rollDx*520*dt,24,W-24);player.y=clamp(player.y+player.rollDy*520*dt,24,H-24);player.inv=Math.max(player.inv,.38);if(Math.random()<.5)particles.push({x:player.x-rand(4,10),y:player.y+rand(-8,8),vx:-player.rollDx*80,vy:-player.rollDy*80,life:.25,max:.25,color:'#9db7ef',size:3})}else{player.x=clamp(player.x+dx/l*player.speed*dt,24,W-24);player.y=clamp(player.y+dy/l*player.speed*dt,24,H-24)}
+ if(player.roll>0){player.roll-=dt;player.x=clamp(player.x+player.rollDx*520*dt,WALL+player.r,W-WALL-player.r);player.y=clamp(player.y+player.rollDy*520*dt,WALL+player.r,H-WALL-player.r);player.inv=Math.max(player.inv,.38);if(Math.random()<.5)particles.push({x:player.x-rand(4,10),y:player.y+rand(-8,8),vx:-player.rollDx*80,vy:-player.rollDy*80,life:.25,max:.25,color:'#9db7ef',size:3})}else{player.x=clamp(player.x+dx/l*player.speed*dt,WALL+player.r,W-WALL-player.r);player.y=clamp(player.y+dy/l*player.speed*dt,WALL+player.r,H-WALL-player.r)}
  let room=currentRoom();for(let b of room.template.blocks){let bx=b.x*W,by=b.y*H,bw=b.w,bh=b.h,left=bx-bw/2,right=bx+bw/2,top=by-bh/2,bottom=by+bh/2;if(player.x+player.r>left&&player.x-player.r<right&&player.y+player.r>top&&player.y-player.r<bottom){let dl=player.x+player.r-left,dr=right-(player.x-player.r),dtp=player.y+player.r-top,db=bottom-(player.y-player.r),min=Math.min(dl,dr,dtp,db);if(min===dl)player.x=left-player.r;else if(min===dr)player.x=right+player.r;else if(min===dtp)player.y=top-player.r;else player.y=bottom+player.r}}
- transitionCd=Math.max(0,transitionCd-dt);if(transitionCd<=0){let cr=currentRoom();if(player.x<18&&cr.doors.left)enterRoom(-1,0);else if(player.x>W-18&&cr.doors.right)enterRoom(1,0);else if(player.y<18&&cr.doors.up)enterRoom(0,-1);else if(player.y>H-18&&cr.doors.down)enterRoom(0,1)}
+ transitionCd=Math.max(0,transitionCd-dt);if(transitionCd<=0){let cr=currentRoom();if(cr.cleared){if(player.x<=WALL+player.r&&cr.doors.left&&Math.abs(player.y-H/2)<DOOR_GAP)enterRoom(-1,0);else if(player.x>=W-WALL-player.r&&cr.doors.right&&Math.abs(player.y-H/2)<DOOR_GAP)enterRoom(1,0);else if(player.y<=WALL+player.r&&cr.doors.up&&Math.abs(player.x-W/2)<DOOR_GAP)enterRoom(0,-1);else if(player.y>=H-WALL-player.r&&cr.doors.down&&Math.abs(player.x-W/2)<DOOR_GAP)enterRoom(0,1)}}
  if(isTouch&&touch.aimId!==null&&Math.hypot(touch.aimX,touch.aimY)>.12){player.angle=Math.atan2(touch.aimY,touch.aimX)}else{player.angle=Math.atan2(mouse.y-player.y,mouse.x-player.x)}player.fire-=dt;if((mouse.down&&!isTouch)||keys.Space||(isTouch&&touch.aimId!==null)){ if(player.fire<=0){player.fire=player.fireRate;for(let i=0;i<player.mult;i++){let off=(i-(player.mult-1)/2)*(.12+player.spread);let a=player.angle+off;bullets.push({x:player.x+Math.cos(a)*20,y:player.y+Math.sin(a)*20,vx:Math.cos(a)*620,vy:Math.sin(a)*620,r:4,life:1.4,pierce:player.pierce,hit:new Set()});}burst(player.x+Math.cos(player.angle)*18,player.y+Math.sin(player.angle)*18,3,'#e9f0ff',70)}}
- spawnTimer-=dt;if(spawnTimer<=0&&enemies.length<18+wave*2){spawnEnemy();spawnTimer=rand(.32,1.05)*Math.max(.35,1-wave*.025)}
+ if(!room.cleared&&room.spawnRemaining>0){spawnTimer-=dt;if(spawnTimer<=0){spawnTimer=spawnEnemy()?rand(.55,.95):.25}}
  for(let i=bullets.length-1;i>=0;i--){let b=bullets[i];b.x+=b.vx*dt;b.y+=b.vy*dt;b.life-=dt;if(b.x<-30||b.x>W+30||b.y<-30||b.y>H+30||b.life<=0)bullets.splice(i,1)}
  for(let i=enemies.length-1;i>=0;i--){let e=enemies[i];let a=Math.atan2(player.y-e.y,player.x-e.x);e.angle=a;e.x+=Math.cos(a)*e.speed*dt;e.y+=Math.sin(a)*e.speed*dt;e.hit*=.9;if(e.type==='eye'){e.fire-=dt;if(e.fire<=0&&Math.hypot(player.x-e.x,player.y-e.y)<520){e.fire=rand(1.5,2.4);ebullets.push({x:e.x,y:e.y,vx:Math.cos(a)*230,vy:Math.sin(a)*230,r:6,life:4})}}
   if(Math.hypot(player.x-e.x,player.y-e.y)<player.r+e.r)hitPlayer(e.type==='brute'?18:10);
@@ -108,12 +117,24 @@ function update(dt){
  for(let bi=bullets.length-1;bi>=0;bi--){let b=bullets[bi];for(let ei=enemies.length-1;ei>=0;ei--){let e=enemies[ei];if(b.hit.has(ei))continue;if(Math.hypot(b.x-e.x,b.y-e.y)<b.r+e.r){b.hit.add(ei);e.hp-=player.damage;e.hit=1;burst(b.x,b.y,5,'#b8caff',110);if(e.hp<=0){burst(e.x,e.y,e.type==='brute'?24:13,e.type==='brute'?'#f1efff':'#91aaff',240);score+=e.type==='brute'?30:e.type==='eye'?20:10;kills++;xp+=e.type==='brute'?4:2;if(Math.random()<.18)pickups.push({x:e.x,y:e.y,r:7,life:12});enemies.splice(ei,1);if(xp>=xpNeed)levelUp()}if(b.pierce<=0){bullets.splice(bi,1);break}else b.pierce--;break}}}
  for(let i=pickups.length-1;i>=0;i--){let p=pickups[i];p.life-=dt;if(Math.hypot(p.x-player.x,p.y-player.y)<p.r+player.r){player.hp=Math.min(player.maxHp,player.hp+18);pickups.splice(i,1)}else if(p.life<=0)pickups.splice(i,1)}
  for(let i=particles.length-1;i>=0;i--){let p=particles[i];p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.96;p.vy*=.96;p.life-=dt;if(p.life<=0)particles.splice(i,1)}
- wave=1+Math.floor(kills/12);
+ if(!room.cleared&&room.spawnRemaining===0&&enemies.length===0){room.cleared=true;burst(W/2,H/2,24,'#dce6ff',180);texts.push({x:W/2,y:H*.72,text:'ROOM CLEARED',life:1.8,color:'#eef4ff'})}
+  wave=1+Math.floor(kills/12);
 }
 function hand(x,y,s,flip){ctx.save();ctx.translate(x,y);ctx.scale(flip?-s:s,s);ctx.strokeStyle='rgba(205,218,255,.78)';ctx.fillStyle='rgba(25,46,130,.34)';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(0,30);ctx.bezierCurveTo(-18,18,-28,-12,-22,-34);ctx.bezierCurveTo(-16,-52,-7,-46,-5,-29);ctx.bezierCurveTo(-2,-58,8,-58,9,-31);ctx.bezierCurveTo(13,-62,23,-56,20,-27);ctx.bezierCurveTo(28,-48,37,-43,29,-18);ctx.bezierCurveTo(25,10,13,25,0,30);ctx.fill();ctx.stroke();ctx.restore()}
+function drawRoomStructure(){
+ let room=currentRoom();if(!room)return;
+ let gap=58,open={left:room.cleared&&room.doors.left,right:room.cleared&&room.doors.right,up:room.cleared&&room.doors.up,down:room.cleared&&room.doors.down};
+ ctx.save();ctx.lineWidth=2;ctx.fillStyle='#080d25';ctx.strokeStyle='#8299d4';
+ function hwall(y,hasDoor){let t=18,cx=W/2;if(hasDoor){ctx.fillRect(0,y,cx-gap,t);ctx.strokeRect(0,y,cx-gap,t);ctx.fillRect(cx+gap,y,W-cx-gap,t);ctx.strokeRect(cx+gap,y,W-cx-gap,t);ctx.fillStyle='rgba(137,173,255,.62)';ctx.fillRect(cx-gap+4,y+t/2-1,gap*2-8,2);ctx.fillStyle='#080d25'}else{ctx.fillRect(0,y,W,t);ctx.strokeRect(0,y,W,t)}}
+ function vwall(x,hasDoor){let t=18,cy=H/2;if(hasDoor){ctx.fillRect(x,0,t,cy-gap);ctx.strokeRect(x,0,t,cy-gap);ctx.fillRect(x,cy+gap,t,H-cy-gap);ctx.strokeRect(x,cy+gap,t,H-cy-gap);ctx.fillStyle='rgba(137,173,255,.62)';ctx.fillRect(x+t/2-1,cy-gap+4,2,gap*2-8);ctx.fillStyle='#080d25'}else{ctx.fillRect(x,0,t,H);ctx.strokeRect(x,0,t,H)}}
+ hwall(0,open.up);hwall(H-18,open.down);vwall(0,open.left);vwall(W-18,open.right);
+ for(let b of room.template.blocks){let x=b.x*W,y=b.y*H,w=b.w,h=b.h;ctx.fillStyle='#182452';ctx.strokeStyle='#9aaddf';ctx.fillRect(x-w/2,y-h/2,w,h);ctx.strokeRect(x-w/2,y-h/2,w,h);ctx.fillStyle='rgba(211,224,255,.09)';ctx.fillRect(x-w/2+5,y-h/2+5,Math.max(0,w-10),4);ctx.fillStyle='#53699f';ctx.fillRect(x-w/2+5,y+h/2-7,Math.max(0,w-10),2)}
+ ctx.restore();
+}
 function drawBg(){let g=ctx.createRadialGradient(W/2,H/2,20,W/2,H/2,Math.max(W,H)*.7);g.addColorStop(0,'#172b73');g.addColorStop(.55,'#0b1748');g.addColorStop(1,'#06091d');ctx.fillStyle=g;ctx.fillRect(0,0,W,H);
  ctx.globalAlpha=.12;ctx.strokeStyle='#91a8ff';ctx.lineWidth=1;for(let x=(timer*8)%70;x<W;x+=70){ctx.beginPath();ctx.moveTo(x,0);ctx.lineTo(x,H);ctx.stroke()}for(let y=(timer*5)%70;y<H;y+=70){ctx.beginPath();ctx.moveTo(0,y);ctx.lineTo(W,y);ctx.stroke()}ctx.globalAlpha=1;
- hand(W*.08,H*.9,1.05,0);hand(W*.92,H*.9,1.05,1);
+ drawRoomStructure();
+  hand(W*.08,H*.9,1.05,0);hand(W*.92,H*.9,1.05,1);
 }
 function drawEnemy(e){
  ctx.save();ctx.translate(e.x,e.y);ctx.rotate(e.angle);
