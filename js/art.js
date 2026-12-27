@@ -461,19 +461,28 @@ export function drawKanoChibi(ctx, x, y, t, o = {}) {
   // маленький клык
   ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.moveTo(11, hy + 7); ctx.lineTo(12.5, hy + 10); ctx.lineTo(13.5, hy + 6.5); ctx.closePath(); ctx.fill();
   ctx.restore();
+  // крюк всегда остаётся в руке Кано, а не появляется только во время удара
+  drawHookIdle(ctx, x, y - bob * .25, t, aim, null, rage, swing);
   // вспышка урона / неуязвимость
   if (hurt > 0) { ctx.save(); ctx.globalAlpha = Math.min(.65, hurt * 2.2); ctx.fillStyle = '#ff2b4a'; ctx.beginPath(); ctx.arc(x, y - 8, 30, 0, TAU); ctx.fill(); ctx.restore(); }
   if (invuln > 0 && hurt <= 0) { ctx.save(); ctx.globalAlpha = .25 + .2 * Math.sin(t * 26); ctx.strokeStyle = '#ffd7a0'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.arc(x, y, 28, 0, TAU); ctx.stroke(); ctx.restore(); }
 }
 
 // Крюк в покое (в руке)
-export function drawHookIdle(ctx, x, y, t, aim, s, rage) {
+export function drawHookIdle(ctx, x, y, t, aim, s, rage, swinging = false) {
   const face = Math.cos(aim) >= 0 ? 1 : -1, side = Math.sin(aim) >= 0 ? 1 : -1;
-  ctx.save(); ctx.translate(x + face * 17, y + 2); ctx.rotate(aim * .18 + Math.sin(t * 2.5) * .05); ctx.scale(face, 1);
+  ctx.save(); ctx.translate(x + face * 17, y + 2); ctx.rotate(aim * (swinging ? .3 : .18) + Math.sin(t * 2.5) * .05); ctx.scale(face, 1);
+  const scale = swinging ? 1.08 : 1;
+  ctx.scale(scale, scale);
   glow(ctx, 12, 0, 20, rage ? '#ff3048' : '#ff7a6a', .25);
   ctx.strokeStyle = '#170b1d'; ctx.lineWidth = 5; ctx.lineCap = 'round';
   ctx.beginPath(); ctx.moveTo(-4, 4); ctx.lineTo(15, -12 * side); ctx.stroke();
   ctx.strokeStyle = '#b9a9cc'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-4, 4); ctx.lineTo(15, -12 * side); ctx.stroke();
+  // ладонь поверх рукояти, чтобы крюк читался именно как оружие в руке
+  ctx.fillStyle = '#e8b9a5'; ctx.strokeStyle = '#3a1420'; ctx.lineWidth = 1.5;
+  ctx.beginPath(); ctx.ellipse(-2, 3, 4.5, 4, -.45, 0, TAU); ctx.fill(); ctx.stroke();
+  ctx.strokeStyle = '#9a5a55'; ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(-4, 2); ctx.lineTo(-1, 5); ctx.moveTo(-2, 1); ctx.lineTo(1, 4); ctx.stroke();
   hookHead(ctx, 16, -13 * side, .9, rage ? '#ffd6c0' : '#d9cbe8', '#ff3b55');
   ctx.restore();
 }
@@ -1502,7 +1511,7 @@ function drawWaveShape(ctx, b, t, col) {
   ctx.strokeStyle = col; ctx.lineWidth = 3; ctx.globalCompositeOperation = 'lighter'; ctx.globalAlpha = .6; ctx.beginPath(); ctx.moveTo(-30 * s, R * .42); ctx.quadraticCurveTo(0, R * .55, 24 * s, R * .62); ctx.stroke();
 }
 export function drawEnemyBullets(ctx, run, t) {
-  for (const b of run.ebullets) {
+  for (const b of run.bullets) {
     const col = b.color || '#ff4d7a';
     glow(ctx, b.x, b.y, b.r * 3.6, col, .3);
     const g = ctx.createRadialGradient(b.x - b.r * .3, b.y - b.r * .3, 1, b.x, b.y, b.r * 1.15);
